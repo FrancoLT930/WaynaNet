@@ -1,0 +1,102 @@
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider } from './context/AuthContext'
+import ProtectedRoute from './routes/ProtectedRoute'
+import UsersPage from './pages/users/UsersPage'
+import StudentsPage from './pages/students/StudentsPage'
+
+// Layouts
+import MainLayout from './layouts/MainLayout'
+import QuioscoLayout from './layouts/QuioscoLayout'
+
+// Vistas / Páginas
+import Login from './pages/auth/Login'
+import Dashboard from './pages/dashboard/Dashboard'
+import MarcadorQuiosco from './pages/quiosco/MarcadorQuiosco'
+
+// Componente temporal para secciones en desarrollo
+function PlaceholderPage({ title }) {
+  return (
+    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
+      <h2 className="text-xl font-bold text-gray-800">{title}</h2>
+      <p className="text-gray-500 mt-2">Módulo en construcción para el siguiente día.</p>
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <Router>
+      <AuthProvider>
+        <Routes>
+          {/* Ruta pública */}
+          <Route path="/login" element={<Login />} />
+
+          {/* Rutas protegidas bajo MainLayout */}
+          <Route
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE']}>
+                <MainLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route
+              path="/usuarios"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <UsersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/estudiantes"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR']}>
+                  <StudentsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/asistencia"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'TRABAJADOR']}>
+                  <PlaceholderPage title="Control de Asistencia" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/notas"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'PADRE']}>
+                  <PlaceholderPage title="Gestión de Calificaciones" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/configuracion"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <PlaceholderPage title="Configuración del Sistema" />
+                </ProtectedRoute>
+              }
+            />
+          </Route>
+
+          {/* Ruta protegida bajo QuioscoLayout */}
+          <Route
+            element={
+              <ProtectedRoute allowedRoles={['ADMIN', 'KIOSKO']}>
+                <QuioscoLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/quiosco" element={<MarcadorQuiosco />} />
+          </Route>
+
+          {/* Redirección por defecto */}
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </AuthProvider>
+    </Router>
+  )
+}
