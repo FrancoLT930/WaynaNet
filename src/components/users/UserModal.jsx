@@ -27,20 +27,15 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
     confirmPassword: '',
     rol_id: '',
     departamento_id: '',
-    materia_id: '',
-    grado_id: '',
     cargo: '',
     preferencia_vista: 'default'
   })
 
   const [departamentos, setDepartamentos] = useState([])
-  const [materias, setMaterias] = useState([])
-  const [grados, setGrados] = useState([])
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  // Cargar catálogos al abrir el modal con manejo independiente de errores
   useEffect(() => {
     if (isOpen) {
       cargarCatalogos()
@@ -53,28 +48,15 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
         console.error('Error al cargar departamentos:', e)
         return []
       })
-      const matData = await userService.getMaterias().catch((e) => {
-        console.error('Error al cargar materias:', e)
-        return []
-      })
-      const gradData = await userService.getGrados().catch((e) => {
-        console.error('Error al cargar grados:', e)
-        return []
-      })
-
       setDepartamentos(deptosData || [])
-      setMaterias(matData || [])
-      setGrados(gradData || [])
     } catch (err) {
       console.error('Error general al cargar catálogos:', err)
     }
   }
 
-  // Sincronizar datos al crear o editar usuario
   useEffect(() => {
     if (!isOpen) return
 
-    // Buscar flexiblemente el rol Apoderado / Padre
     const rolPadre = roles.find((r) => {
       if (!r?.nombre) return false
       const name = r.nombre.toUpperCase()
@@ -88,8 +70,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
         ? currentUser.trabajadores[0]
         : currentUser.trabajadores
 
-      const asigData = trabData?.profesor_materia_seccion?.[0]
-
       setFormData({
         dni: currentUser.dni || '',
         nombre: currentUser.nombre || '',
@@ -100,8 +80,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
         confirmPassword: '',
         rol_id: targetRolId,
         departamento_id: trabData?.departamento_id || '',
-        materia_id: asigData?.materia_id || '',
-        grado_id: asigData?.grado_id || '',
         cargo: trabData?.cargo || '',
         preferencia_vista: currentUser.preferencia_vista || 'default'
       })
@@ -116,8 +94,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
         confirmPassword: '',
         rol_id: targetRolId,
         departamento_id: '',
-        materia_id: '',
-        grado_id: '',
         cargo: '',
         preferencia_vista: 'default'
       })
@@ -128,7 +104,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
 
   if (!isOpen) return null
 
-  // Identificar el rol seleccionado de forma flexible (limpiando tildes y mayúsculas)
   const rolSeleccionado = roles.find((r) => Number(r.id) === Number(formData.rol_id))
   const nombreRol = rolSeleccionado?.nombre
     ? rolSeleccionado.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
@@ -146,13 +121,11 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
       return
     }
 
-    // Validar área obligatoria únicamente para TRABAJADOR
     if (esTrabajador && !formData.departamento_id) {
       setError('Debes seleccionar un Área / Departamento para el personal.')
       return
     }
 
-    // Validaciones de contraseña al crear un nuevo usuario
     if (!currentUser) {
       if (!formData.password) {
         setError('Debes ingresar una contraseña.')
@@ -168,7 +141,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
       }
     }
 
-    // Confirmación al cambiar de rol a un usuario existente
     if (currentUser && Number(formData.rol_id) !== Number(currentUser.rol_id)) {
       const confirmRoleChange = window.confirm(
         `⚠️ ATENCIÓN: ¿Estás seguro de que deseas cambiar el rol de ${currentUser.nombre} ${currentUser.apellido}? Esto modificará sus permisos de acceso al sistema.`
@@ -176,13 +148,10 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
       if (!confirmRoleChange) return
     }
 
-    // Sanitizar payload: transformar cadenas vacías "" en null o enteros para evitar error de sintaxis en PostgreSQL
     const payload = {
       ...formData,
       rol_id: formData.rol_id ? Number(formData.rol_id) : null,
-      departamento_id: formData.departamento_id ? Number(formData.departamento_id) : null,
-      materia_id: formData.materia_id ? Number(formData.materia_id) : null,
-      grado_id: formData.grado_id ? Number(formData.grado_id) : null
+      departamento_id: formData.departamento_id ? Number(formData.departamento_id) : null
     }
 
     try {
@@ -220,7 +189,6 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
         )}
 
         <form onSubmit={handleSubmit} autoComplete="off" className="mt-4 space-y-4">
-          
           {/* DNI y Rol */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -451,50 +419,29 @@ export default function UserModal({ isOpen, onClose, onSave, currentUser, roles 
             </div>
           )}
 
-          {/* CASO 2: Selector de Materia y Grado (SOLO PARA ROL PROFESOR) */}
+          {/* CASO 2: Perfil Docente (SOLO PARA ROL PROFESOR) */}
           {esProfesor && (
             <div className="rounded-xl bg-emerald-50/60 p-4 border border-emerald-100 space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
-                <BookOpen className="h-4 w-4" /> Asignación Académica Inicial
+                <BookOpen className="h-4 w-4" /> Perfil Docente
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Materia Principal
-                  </label>
-                  <select
-                    value={formData.materia_id}
-                    onChange={(e) => setFormData({ ...formData, materia_id: e.target.value })}
-                    className="w-full rounded-xl bg-white border border-slate-300 p-2.5 text-slate-900 text-sm focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
-                  >
-                    <option value="">-- Opcional / Por asignar --</option>
-                    {materias.map((mat) => (
-                      <option key={mat.id} value={mat.id}>
-                        {mat.nombre} {mat.codigo ? `(${mat.codigo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Grado Asignado
-                  </label>
-                  <select
-                    value={formData.grado_id}
-                    onChange={(e) => setFormData({ ...formData, grado_id: e.target.value })}
-                    className="w-full rounded-xl bg-white border border-slate-300 p-2.5 text-slate-900 text-sm focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
-                  >
-                    <option value="">-- Opcional / Por asignar --</option>
-                    {grados.map((gra) => (
-                      <option key={gra.id} value={gra.id}>
-                        {gra.nombre} {gra.niveles_educativos?.nombre ? `(${gra.niveles_educativos.nombre})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Especialidad / Cargo Docente (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.cargo}
+                  onChange={(e) => setFormData({ ...formData, cargo: e.target.value })}
+                  placeholder="ej: Docente Unidocente, Docente de Matemática"
+                  className="w-full rounded-xl bg-white border border-slate-300 p-2.5 text-slate-900 text-sm placeholder-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 focus:outline-none"
+                />
               </div>
+
+              <p className="text-[11px] font-medium text-emerald-800 bg-white/80 p-2.5 rounded-lg border border-emerald-200/80">
+                Los grados, secciones y cursos se asignan desde el módulo <strong>Carga Académica</strong> una vez guardado el docente.
+              </p>
             </div>
           )}
 

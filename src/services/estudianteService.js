@@ -1,7 +1,9 @@
 import { supabase } from '../lib/supabaseClient'
 
+const LIMITE_ALUMNOS_POR_SECCION = 20
+
 export const estudianteService = {
-  // Obtener todos los estudiantes con su grado y apoderado desde las tablas intermedias
+  // Obtener todos los estudiantes con su grado, sección y apoderado
   async getEstudiantes() {
     const { data, error } = await supabase
       .from('estudiantes')
@@ -25,11 +27,16 @@ export const estudianteService = {
           id,
           estado,
           grado_id,
+          seccion_id,
           grados (
             id,
             nombre,
             nivel_id,
             niveles_educativos ( nombre )
+          ),
+          secciones (
+            id,
+            letra
           )
         )
       `)
@@ -40,7 +47,6 @@ export const estudianteService = {
       throw error
     }
 
-    // Mapeo para adaptar los datos de las relaciones N:M al formato que consumen los componentes
     return (data || []).map((est) => {
       const apodRel =
         est.estudiante_apoderado?.find((a) => a.es_principal) ||
@@ -49,11 +55,14 @@ export const estudianteService = {
 
       const matRel = est.matriculas?.[0] || null
       const gradoObj = matRel?.grados || null
+      const seccionObj = matRel?.secciones || null
 
       return {
         ...est,
         grado_id: matRel?.grado_id || null,
         grados: gradoObj,
+        seccion_id: matRel?.seccion_id || null,
+        secciones: seccionObj,
         apoderado_id: apoderadoObj?.id || null,
         apoderados: apoderadoObj
       }
@@ -98,13 +107,82 @@ export const estudianteService = {
     return data || []
   },
 
+  // Obtener catálogo de secciones (A, B, etc.)
+  async getSecciones() {
+    const { data, error } = await supabase
+      .from('secciones')
+      .select('id, letra')
+      .order('id', { ascending: true })
+
+    if (error) {
+      console.error('Error al obtener secciones:', error)
+      throw error
+    }
+    return data || []
+  },
+
+  // Calcula qué sección le toca automáticamente a un grado (tope 20 por sección)
+  async calcularSeccionDisponible(gradoId, excludeEstudianteId = null) {
+    if (!gradoId) return null
+
+    const secciones = await this.getSecciones()
+    if (!secciones || secciones.length === 0) {
+      throw new Error('No hay secciones configuradas en la tabla secciones.')
+    }
+
+    let query = supabase
+      .from('matriculas')
+      .select('id, estudiante_id, seccion_id')
+      .eq('grado_id', Number(gradoId))
+
+    if (excludeEstudianteId) {
+      query = query.neq('estudiante_id', excludeEstudianteId)
+    }
+
+    const { data: matriculasGrado, error } = await query
+
+    if (error) {
+      console.error('Error al contar matriculados por sección:', error)
+      throw error
+    }
+
+    const conteoPorSeccion = {}
+    for (const m of matriculasGrado || []) {
+      if (m.seccion_id) {
+        conteoPorSeccion[m.seccion_id] = (conteoPorSeccion[m.seccion_id] || 0) + 1
+      }
+    }
+
+    // Buscar la primera sección (A, luego B...) con menos de 20 alumnos
+    for (const sec of secciones) {
+      const ocupados = conteoPorSeccion[sec.id] || 0
+      if (ocupados < LIMITE_ALUMNOS_POR_SECCION) {
+        return {
+          seccion_id: sec.id,
+          letra: sec.letra,
+          ocupados,
+          limite: LIMITE_ALUMNOS_POR_SECCION
+        }
+      }
+    }
+
+    throw new Error(
+      `Todas las secciones de este grado alcanzaron el límite máximo de ${LIMITE_ALUMNOS_POR_SECCION} alumnos.`
+    )
+  },
+
   // Registrar un nuevo estudiante y sus registros en estudiante_apoderado y matriculas
   async createEstudiante(studentData) {
     if (!studentData.apoderado_id) {
       throw new Error('Es obligatorio vincular un apoderado para registrar al estudiante.')
     }
 
-    // Generar código único para la columna obligatoria codigo_estudiante
+    // Validar disponibilidad de sección antes de insertar al estudiante
+    let asignacionSeccion = null
+    if (studentData.grado_id) {
+      asignacionSeccion = await this.calcularSeccionDisponible(studentData.grado_id)
+    }
+
     const codigoEstudiante =
       studentData.codigo_estudiante ||
       `EST-${studentData.dni || Date.now().toString().slice(-6)}`
@@ -146,14 +224,15 @@ export const estudianteService = {
       console.error('Error al vincular apoderado:', errorApod)
     }
 
-    // 3. Registrar en tabla matriculas si se asignó un grado
-    if (studentData.grado_id) {
+    // 3. Registrar en tabla matriculas con su sección asignada automáticamente
+    if (studentData.grado_id && asignacionSeccion) {
       const { error: errorMat } = await supabase
         .from('matriculas')
         .insert([
           {
             estudiante_id: estudianteId,
             grado_id: Number(studentData.grado_id),
+            seccion_id: asignacionSeccion.seccion_id,
             fecha_matricula: new Date().toISOString().split('T')[0],
             estado: 'MATRICULADO'
           }
@@ -211,24 +290,39 @@ export const estudianteService = {
       ])
     }
 
-    // 3. Actualizar o crear registro en matriculas
+    // 3. Actualizar o crear registro en matriculas (asignando sección si cambió de grado o tenía seccion_id en null)
     if (studentData.grado_id) {
       const { data: matExistente } = await supabase
         .from('matriculas')
-        .select('id')
+        .select('id, grado_id, seccion_id')
         .eq('estudiante_id', id)
         .maybeSingle()
+
+      const cambioDeGrado =
+        !matExistente || Number(matExistente.grado_id) !== Number(studentData.grado_id)
+      const sinSeccionAsignada = !matExistente?.seccion_id
+
+      let seccionIdFinal = matExistente?.seccion_id || null
+
+      if (cambioDeGrado || sinSeccionAsignada) {
+        const asignacion = await this.calcularSeccionDisponible(studentData.grado_id, id)
+        seccionIdFinal = asignacion.seccion_id
+      }
 
       if (matExistente) {
         await supabase
           .from('matriculas')
-          .update({ grado_id: Number(studentData.grado_id) })
+          .update({
+            grado_id: Number(studentData.grado_id),
+            seccion_id: seccionIdFinal
+          })
           .eq('estudiante_id', id)
       } else {
         await supabase.from('matriculas').insert([
           {
             estudiante_id: id,
             grado_id: Number(studentData.grado_id),
+            seccion_id: seccionIdFinal,
             fecha_matricula: new Date().toISOString().split('T')[0],
             estado: 'MATRICULADO'
           }
@@ -241,7 +335,6 @@ export const estudianteService = {
 
   // Eliminar matrícula y sus registros en tablas intermedias
   async deleteEstudiante(id) {
-    // Eliminar vínculos en tablas intermedias primero por integridad
     await supabase.from('estudiante_apoderado').delete().eq('estudiante_id', id)
     await supabase.from('matriculas').delete().eq('estudiante_id', id)
 

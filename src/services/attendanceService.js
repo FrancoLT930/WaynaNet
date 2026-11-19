@@ -1,8 +1,6 @@
 import { supabase } from '../lib/supabaseClient'
+import { configuracionService } from './configuracionService'
 
-/**
- * Obtiene la fecha actual en formato YYYY-MM-DD
- */
 const getFechaActual = () => {
   const hoy = new Date()
   const year = hoy.getFullYear()
@@ -11,9 +9,6 @@ const getFechaActual = () => {
   return `${year}-${month}-${day}`
 }
 
-/**
- * Obtiene la hora actual en formato HH:MM:SS (24 horas)
- */
 const getHoraActual = () => {
   const hoy = new Date()
   const hours = String(hoy.getHours()).padStart(2, '0')
@@ -22,20 +17,27 @@ const getHoraActual = () => {
   return `${hours}:${minutes}:${seconds}`
 }
 
+const getRangoMes = (mesStr) => {
+  const [year, month] = mesStr.split('-').map(Number)
+  const fechaInicio = `${year}-${String(month).padStart(2, '0')}-01`
+  const ultimoDia = new Date(year, month, 0).getDate()
+  const fechaFin = `${year}-${String(month).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`
+  return { fechaInicio, fechaFin }
+}
+
 /**
- * Determina si la marcación es PRESENTE o TARDANZA (Hora límite predeterminada: 08:00 AM)
+ * Evalúa si la hora actual es menor o igual a la hora límite configurada
  */
 const calcularEstadoEntrada = (horaLimiteStr = '08:00:00') => {
   const horaActualStr = getHoraActual()
-  return horaActualStr <= horaLimiteStr ? 'PRESENTE' : 'TARDANZA'
+  const limiteFormatted = horaLimiteStr.length === 5 ? `${horaLimiteStr}:00` : horaLimiteStr
+  return horaActualStr <= limiteFormatted ? 'PRESENTE' : 'TARDANZA'
 }
 
 export const attendanceService = {
-  /**
-   * Procesa la marcación por DNI en el Quiosco
-   * @param {string} dni - DNI ingresado (8 dígitos)
-   * @param {string} modo - 'ENTRADA' o 'SALIDA'
-   */
+  // -------------------------------------------------------------
+  // REGISTRO DESDE EL QUIOSCO POR DNI
+  // -------------------------------------------------------------
   async markAttendanceByDni(dni, modo = 'ENTRADA') {
     if (!dni || dni.length !== 8) {
       throw new Error('El DNI debe tener 8 dígitos.')
@@ -44,21 +46,24 @@ export const attendanceService = {
     const fechaHoy = getFechaActual()
     const horaHoy = getHoraActual()
 
-    // -------------------------------------------------------------
-    // 1. BUSCAR EN LA TABLA DE ESTUDIANTES
-    // -------------------------------------------------------------
-    const { data: estudiante, error: errEstudiante } = await supabase
+    let horaLimite = '08:00:00'
+    try {
+      const config = await configuracionService.getConfiguracion()
+      if (config?.hora_limite_entrada) {
+        horaLimite = config.hora_limite_entrada
+      }
+    } catch (errConfig) {
+      console.warn('No se pudo cargar la hora límite de la BD, usando 08:00:00 por defecto:', errConfig)
+    }
+
+    // 1. Estudiantes
+    const { data: estudiante } = await supabase
       .from('estudiantes')
       .select('id, nombre, apellido, dni, foto_url')
       .eq('dni', dni)
       .maybeSingle()
 
-    if (errEstudiante) {
-      console.error('Error al buscar estudiante:', errEstudiante)
-    }
-
     if (estudiante) {
-      // Verificar si ya registró asistencia el día de hoy
       const { data: asistenciaExistente } = await supabase
         .from('asistencia_estudiantes')
         .select('*')
@@ -77,10 +82,9 @@ export const attendanceService = {
         }
       }
 
-      // Si no existe marcación, registrarla
-      const estadoCalculado = calcularEstadoEntrada('08:00:00')
+      const estadoCalculado = calcularEstadoEntrada(horaLimite)
 
-      const { data: nuevaAsistencia, error: errInsert } = await supabase
+      const { error: errInsert } = await supabase
         .from('asistencia_estudiantes')
         .insert([
           {
@@ -90,12 +94,8 @@ export const attendanceService = {
             estado: estadoCalculado
           }
         ])
-        .select()
-        .single()
 
-      if (errInsert) {
-        throw new Error('Error al registrar la asistencia del estudiante.')
-      }
+      if (errInsert) throw new Error('Error al registrar asistencia del estudiante.')
 
       return {
         tipo: 'ESTUDIANTE',
@@ -103,36 +103,28 @@ export const attendanceService = {
         yaRegistrado: false,
         estado: estadoCalculado,
         horaEntrada: horaHoy,
-        mensaje: `¡Bienvenido(a) ${estudiante.nombre}! Marcación registrada correctamente.`
+        mensaje: `¡Bienvenido(a) ${estudiante.nombre}! Marcación registrada.`
       }
     }
 
-    // -------------------------------------------------------------
-    // 2. BUSCAR EN LA TABLA DE TRABAJADORES 
-    // -------------------------------------------------------------
-    const { data: usuario, error: errUsuario } = await supabase
+    // 2. Trabajadores / Profesores
+    const { data: usuario } = await supabase
       .from('usuarios')
       .select('id, nombre, apellido, dni')
       .eq('dni', dni)
       .maybeSingle()
 
-    if (errUsuario) {
-      console.error('Error al buscar usuario:', errUsuario)
-    }
-
     if (usuario) {
-      // Buscar el perfil de trabajador asociado
-      const { data: trabajador, error: errTrabajador } = await supabase
+      const { data: trabajador } = await supabase
         .from('trabajadores')
         .select('id, cargo')
         .eq('usuario_id', usuario.id)
         .maybeSingle()
 
-      if (errTrabajador || !trabajador) {
-        throw new Error('El DNI ingresado pertenece a un usuario pero no está registrado como trabajador activo.')
+      if (!trabajador) {
+        throw new Error('El DNI ingresado no está registrado como trabajador activo.')
       }
 
-      // Verificar registro existente de hoy
       const { data: asistenciaTrabajador } = await supabase
         .from('asistencia_trabajadores')
         .select('*')
@@ -152,7 +144,7 @@ export const attendanceService = {
           }
         }
 
-        const estadoCalculado = calcularEstadoEntrada('08:00:00')
+        const estadoCalculado = calcularEstadoEntrada(horaLimite)
 
         const { error: errInsertTrabajador } = await supabase
           .from('asistencia_trabajadores')
@@ -165,9 +157,7 @@ export const attendanceService = {
             }
           ])
 
-        if (errInsertTrabajador) {
-          throw new Error('Error al registrar la entrada del trabajador.')
-        }
+        if (errInsertTrabajador) throw new Error('Error al registrar la entrada.')
 
         return {
           tipo: 'TRABAJADOR',
@@ -175,12 +165,11 @@ export const attendanceService = {
           yaRegistrado: false,
           estado: estadoCalculado,
           horaEntrada: horaHoy,
-          mensaje: `¡Bienvenido(a) ${usuario.nombre}! Entrada registrada correctamente.`
+          mensaje: `¡Bienvenido(a) ${usuario.nombre}! Entrada registrada.`
         }
       } else {
-        // Modo SALIDA
         if (!asistenciaTrabajador) {
-          throw new Error('No puedes registrar salida sin haber marcado una entrada el día de hoy.')
+          throw new Error('No puedes registrar salida sin haber marcado una entrada hoy.')
         }
 
         if (asistenciaTrabajador.hora_salida) {
@@ -198,9 +187,7 @@ export const attendanceService = {
           .update({ hora_salida: horaHoy })
           .eq('id', asistenciaTrabajador.id)
 
-        if (errUpdateSalida) {
-          throw new Error('Error al registrar la salida del trabajador.')
-        }
+        if (errUpdateSalida) throw new Error('Error al registrar la salida.')
 
         return {
           tipo: 'TRABAJADOR',
@@ -212,67 +199,274 @@ export const attendanceService = {
       }
     }
 
-    // -------------------------------------------------------------
-    // 3. SI NO SE ENCONTRÓ EN NINGUNA TABLA
-    // -------------------------------------------------------------
-    throw new Error('El DNI ingresado no se encuentra registrado en el colegio.')
+    throw new Error('El DNI ingresado no se encuentra registrado.')
   },
 
-  /**
-   * Obtiene la lista de asistencias de estudiantes del día de hoy
-   */
-  async getTodayStudentAttendance() {
-    const fechaHoy = getFechaActual()
-    const { data, error } = await supabase
-      .from('asistencia_estudiantes')
+  // -------------------------------------------------------------
+  // REPORTE DE ESTUDIANTES - VISTA ADMIN
+  // -------------------------------------------------------------
+  async getStudentAttendanceReport(fecha = getFechaActual(), gradoId = '') {
+    let queryEstudiantes = supabase
+      .from('estudiantes')
       .select(`
-        id,
-        fecha,
-        hora_entrada,
-        estado,
-        estudiantes (
-          id,
-          nombre,
-          apellido,
-          dni,
-          codigo_estudiante
+        id, dni, nombre, apellido, codigo_estudiante,
+        matriculas (
+          grado_id,
+          grados ( id, nombre )
         )
       `)
-      .eq('fecha', fechaHoy)
-      .order('hora_entrada', { ascending: false })
 
-    if (error) throw error
-    return data
+    const { data: listaEstudiantes, error: errEst } = await queryEstudiantes
+    if (errEst) throw errEst
+
+    const estudiantesFiltrados = listaEstudiantes.filter((est) => {
+      if (!gradoId) return true
+      const grad = est.matriculas?.[0]?.grado_id
+      return Number(grad) === Number(gradoId)
+    })
+
+    const { data: marcaciones, error: errMarc } = await supabase
+      .from('asistencia_estudiantes')
+      .select('*')
+      .eq('fecha', fecha)
+
+    if (errMarc) throw errMarc
+
+    const mapMarcaciones = new Map(marcaciones.map((m) => [m.estudiante_id, m]))
+
+    return estudiantesFiltrados.map((est) => {
+      const marc = mapMarcaciones.get(est.id)
+      const gradoNombre = est.matriculas?.[0]?.grados?.nombre || 'Sin Grado'
+
+      if (marc) {
+        return {
+          id: marc.id,
+          estudiante_id: est.id,
+          dni: est.dni,
+          nombreCompleto: `${est.apellido}, ${est.nombre}`,
+          codigo: est.codigo_estudiante || 'S/C',
+          grado: gradoNombre,
+          fecha: marc.fecha,
+          horaEntrada: marc.hora_entrada,
+          estado: marc.estado || 'PRESENTE'
+        }
+      }
+
+      return {
+        id: `falta-${est.id}`,
+        estudiante_id: est.id,
+        dni: est.dni,
+        nombreCompleto: `${est.apellido}, ${est.nombre}`,
+        codigo: est.codigo_estudiante || 'S/C',
+        grado: gradoNombre,
+        fecha,
+        horaEntrada: '--:--:--',
+        estado: 'FALTA'
+      }
+    })
   },
 
-  /**
-   * Obtiene la lista de asistencias de trabajadores del día de hoy
-   */
-  async getTodayWorkerAttendance() {
-    const fechaHoy = getFechaActual()
-    const { data, error } = await supabase
-      .from('asistencia_trabajadores')
+  // -------------------------------------------------------------
+  // REPORTE DE TRABAJADORES - VISTA ADMIN
+  // -------------------------------------------------------------
+  async getWorkerAttendanceReport(fecha = getFechaActual()) {
+    const { data: trabajadores, error: errTrab } = await supabase
+      .from('trabajadores')
       .select(`
-        id,
+        id, cargo,
+        usuarios ( id, dni, nombre, apellido, rol_id, roles ( nombre ) )
+      `)
+
+    if (errTrab) throw errTrab
+
+    const { data: marcaciones, error: errMarc } = await supabase
+      .from('asistencia_trabajadores')
+      .select('*')
+      .eq('fecha', fecha)
+
+    if (errMarc) throw errMarc
+
+    const mapMarcaciones = new Map(marcaciones.map((m) => [m.trabajador_id, m]))
+
+    return (trabajadores || []).map((t) => {
+      const u = t.usuarios || {}
+      const marc = mapMarcaciones.get(t.id)
+
+      if (marc) {
+        return {
+          id: marc.id,
+          trabajador_id: t.id,
+          dni: u.dni,
+          nombreCompleto: `${u.apellido || ''}, ${u.nombre || ''}`,
+          cargo: t.cargo || u.roles?.nombre || 'Personal',
+          fecha: marc.fecha,
+          horaEntrada: marc.hora_entrada,
+          horaSalida: marc.hora_salida || null,
+          estado: marc.estado || 'PRESENTE',
+          editadoPorAdmin: marc.editado_por_admin || false
+        }
+      }
+
+      return {
+        id: `falta-trab-${t.id}`,
+        trabajador_id: t.id,
+        dni: u.dni,
+        nombreCompleto: `${u.apellido || ''}, ${u.nombre || ''}`,
+        cargo: t.cargo || u.roles?.nombre || 'Personal',
         fecha,
-        hora_entrada,
-        hora_salida,
-        estado,
-        trabajadores (
-          id,
-          cargo,
-          usuarios (
-            id,
-            nombre,
-            apellido,
-            dni
+        horaEntrada: '--:--:--',
+        horaSalida: null,
+        estado: 'FALTA',
+        editadoPorAdmin: false
+      }
+    })
+  },
+
+  // -------------------------------------------------------------
+  // NUEVO: HISTORIAL MENSUAL PROPIO (DOCENTE / TRABAJADOR)
+  // -------------------------------------------------------------
+  async getMyWorkerAttendance(usuarioId, mesStr) {
+    if (!usuarioId || !mesStr) return []
+
+    const { data: trabajador, error: errTrab } = await supabase
+      .from('trabajadores')
+      .select('id, cargo, usuarios ( dni, nombre, apellido )')
+      .eq('usuario_id', usuarioId)
+      .maybeSingle()
+
+    if (errTrab) throw errTrab
+    if (!trabajador) return []
+
+    const { fechaInicio, fechaFin } = getRangoMes(mesStr)
+
+    const { data: marcaciones, error: errMarc } = await supabase
+      .from('asistencia_trabajadores')
+      .select('*')
+      .eq('trabajador_id', trabajador.id)
+      .gte('fecha', fechaInicio)
+      .lte('fecha', fechaFin)
+      .order('fecha', { ascending: false })
+
+    if (errMarc) throw errMarc
+
+    const u = trabajador.usuarios || {}
+    return (marcaciones || []).map((m) => ({
+      id: m.id,
+      trabajador_id: trabajador.id,
+      dni: u.dni || '',
+      nombreCompleto: `${u.apellido || ''}, ${u.nombre || ''}`,
+      cargo: trabajador.cargo || 'Personal',
+      fecha: m.fecha,
+      horaEntrada: m.hora_entrada,
+      horaSalida: m.hora_salida || null,
+      estado: m.estado || 'PRESENTE',
+      editadoPorAdmin: m.editado_por_admin || false
+    }))
+  },
+
+  // -------------------------------------------------------------
+  // NUEVO: HISTORIAL MENSUAL DE HIJOS (PADRE DE FAMILIA)
+  // -------------------------------------------------------------
+  async getChildrenAttendance(usuarioId, mesStr) {
+    if (!usuarioId || !mesStr) return { hijos: [], registros: [] }
+
+    const { data: apoderado, error: errApo } = await supabase
+      .from('apoderados')
+      .select('id')
+      .eq('usuario_id', usuarioId)
+      .maybeSingle()
+
+    if (errApo) throw errApo
+    if (!apoderado) return { hijos: [], registros: [] }
+
+    const { data: vinculos, error: errVinc } = await supabase
+      .from('estudiante_apoderado')
+      .select(`
+        estudiante_id,
+        estudiantes (
+          id, dni, nombre, apellido, codigo_estudiante,
+          matriculas (
+            grado_id,
+            estado,
+            grados ( nombre )
           )
         )
       `)
-      .eq('fecha', fechaHoy)
-      .order('hora_entrada', { ascending: false })
+      .eq('apoderado_id', apoderado.id)
+
+    if (errVinc) throw errVinc
+    if (!vinculos || vinculos.length === 0) return { hijos: [], registros: [] }
+
+    const hijos = vinculos
+      .map((v) => v.estudiantes)
+      .filter(Boolean)
+      .map((est) => {
+        const mats = est.matriculas || []
+        const matActiva = mats.find((m) => (m.estado || '').toUpperCase() === 'ACTIVO') || mats[0]
+        return {
+          id: est.id,
+          dni: est.dni,
+          nombreCompleto: `${est.nombre} ${est.apellido}`,
+          codigo: est.codigo_estudiante || 'S/C',
+          grado: matActiva?.grados?.nombre || 'Sin Grado'
+        }
+      })
+
+    const hijosIds = hijos.map((h) => h.id)
+    if (hijosIds.length === 0) return { hijos: [], registros: [] }
+
+    const { fechaInicio, fechaFin } = getRangoMes(mesStr)
+
+    const { data: marcaciones, error: errMarc } = await supabase
+      .from('asistencia_estudiantes')
+      .select('*')
+      .in('estudiante_id', hijosIds)
+      .gte('fecha', fechaInicio)
+      .lte('fecha', fechaFin)
+      .order('fecha', { ascending: false })
+
+    if (errMarc) throw errMarc
+
+    const mapHijos = new Map(hijos.map((h) => [h.id, h]))
+
+    const registros = (marcaciones || []).map((m) => {
+      const hijo = mapHijos.get(m.estudiante_id) || {}
+      return {
+        id: m.id,
+        estudiante_id: m.estudiante_id,
+        dni: hijo.dni || '',
+        nombreCompleto: hijo.nombreCompleto || 'Estudiante',
+        codigo: hijo.codigo || 'S/C',
+        grado: hijo.grado || 'Sin Grado',
+        fecha: m.fecha,
+        horaEntrada: m.hora_entrada,
+        estado: m.estado || 'PRESENTE'
+      }
+    })
+
+    return { hijos, registros }
+  },
+
+  // -------------------------------------------------------------
+  // REGULARIZACIÓN MANUAL DE SALIDA O HORA POR ADMINISTRADOR
+  // -------------------------------------------------------------
+  async updateWorkerDepartureTime(asistenciaId, horaSalida) {
+    const { data, error } = await supabase
+      .from('asistencia_trabajadores')
+      .update({
+        hora_salida: horaSalida,
+        editado_por_admin: true
+      })
+      .eq('id', asistenciaId)
+      .select()
 
     if (error) throw error
     return data
+  },
+
+  // Obtener catálogo de grados para el filtro
+  async getGrados() {
+    const { data } = await supabase.from('grados').select('id, nombre').order('id', { ascending: true })
+    return data || []
   }
 }

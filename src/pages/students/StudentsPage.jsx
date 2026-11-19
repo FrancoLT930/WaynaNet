@@ -106,7 +106,7 @@ export default function StudentsPage() {
     await userService.createUser(parentFormData)
     await cargarDatos()
     setIsQuickUserModalOpen(false)
-    setIsStudentModalOpen(true) // Reabre el modal de matrícula listo con el nuevo apoderado en lista
+    setIsStudentModalOpen(true)
   }
 
   // Filtrado de la lista
@@ -231,7 +231,7 @@ export default function StudentsPage() {
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="p-4">Estudiante</th>
                   <th className="p-4">DNI</th>
-                  <th className="p-4">Grado</th>
+                  <th className="p-4">Grado y Sección</th>
                   <th className="p-4">Edad</th>
                   <th className="p-4">Apoderado Asignado</th>
                   <th className="p-4 text-right">Acciones</th>
@@ -265,11 +265,18 @@ export default function StudentsPage() {
                         {est.dni || 'Sin DNI'}
                       </td>
 
-                      {/* Grado */}
+                      {/* Grado y Sección */}
                       <td className="p-4 font-semibold text-slate-800">
-                        {est.grados?.nombre || 'Por asignar'}
+                        <div className="flex items-center gap-2">
+                          <span>{est.grados?.nombre || 'Por asignar'}</span>
+                          {est.secciones?.letra && (
+                            <span className="px-2 py-0.5 text-xs font-extrabold rounded-md bg-indigo-100 text-indigo-700">
+                              Sec. {est.secciones.letra}
+                            </span>
+                          )}
+                        </div>
                         {est.grados?.niveles_educativos?.nombre && (
-                          <span className="block text-xs font-normal text-slate-500">
+                          <span className="block text-xs font-normal text-slate-500 mt-0.5">
                             {est.grados.niveles_educativos.nombre}
                           </span>
                         )}

@@ -3,6 +3,11 @@ import { AuthProvider } from './context/AuthContext'
 import ProtectedRoute from './routes/ProtectedRoute'
 import UsersPage from './pages/users/UsersPage'
 import StudentsPage from './pages/students/StudentsPage'
+import AsistenciasPage from './pages/asistencia/AsistenciasPage'
+import ConfiguracionPage from './pages/configuracion/ConfiguracionPage'
+import CargaAcademicaPage from './pages/cargaAcademica/CargaAcademicaPage'
+import AdminHorariosPage from './pages/horarios/AdminHorariosPage'
+import MiHorarioPage from './pages/horarios/MiHorarioPage'
 
 // Layouts
 import MainLayout from './layouts/MainLayout'
@@ -51,7 +56,7 @@ export default function App() {
             <Route
               path="/estudiantes"
               element={
-                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR']}>
+                <ProtectedRoute allowedRoles={['ADMIN']}>
                   <StudentsPage />
                 </ProtectedRoute>
               }
@@ -59,8 +64,32 @@ export default function App() {
             <Route
               path="/asistencia"
               element={
-                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'TRABAJADOR']}>
-                  <PlaceholderPage title="Control de Asistencia" />
+                <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE']}>
+                  <AsistenciasPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/carga-academica"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <CargaAcademicaPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/horarios"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <AdminHorariosPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/mi-horario"
+              element={
+                <ProtectedRoute allowedRoles={['PROFESOR', 'PADRE']}>
+                  <MiHorarioPage />
                 </ProtectedRoute>
               }
             />
@@ -76,7 +105,7 @@ export default function App() {
               path="/configuracion"
               element={
                 <ProtectedRoute allowedRoles={['ADMIN']}>
-                  <PlaceholderPage title="Configuración del Sistema" />
+                  <ConfiguracionPage />
                 </ProtectedRoute>
               }
             />

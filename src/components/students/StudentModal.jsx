@@ -12,7 +12,8 @@ import {
   ArrowRight,
   Plus,
   AlertCircle,
-  Phone
+  Phone,
+  Layers
 } from 'lucide-react'
 import { estudianteService } from '../../services/estudianteService'
 
@@ -37,10 +38,11 @@ export default function StudentModal({
   const [grados, setGrados] = useState([])
   const [searchParent, setSearchParent] = useState('')
   const [selectedApoderado, setSelectedApoderado] = useState(null)
+  const [seccionInfo, setSeccionInfo] = useState(null)
+  const [seccionError, setSeccionError] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  // Helper seguro para extraer los datos del usuario asociado al apoderado
   const getUsuario = (apod) => {
     if (!apod) return null
     if (Array.isArray(apod.usuarios)) return apod.usuarios[0] || null
@@ -56,9 +58,6 @@ export default function StudentModal({
 
   const cargarCatalogos = async () => {
     try {
-      console.log('🔍 [StudentModal] Cargando catálogos de apoderados y grados...')
-
-      // Consultas independientes para capturar cualquier error exacto
       const apodData = await estudianteService.getApoderados().catch((err) => {
         console.error('❌ Error al consultar getApoderados():', err)
         return []
@@ -69,9 +68,6 @@ export default function StudentModal({
         return []
       })
 
-      console.log('📊 [StudentModal] Resultado getApoderados():', apodData)
-      console.log('🎓 [StudentModal] Resultado getGrados():', gradData)
-
       setApoderados(apodData || [])
       setGrados(gradData || [])
     } catch (err) {
@@ -79,7 +75,6 @@ export default function StudentModal({
     }
   }
 
-  // Sincronizar formulario al editar o crear
   useEffect(() => {
     if (currentStudent) {
       setFormData({
@@ -113,9 +108,53 @@ export default function StudentModal({
     setError('')
   }, [currentStudent, isOpen, grados])
 
+  // Consultar sección automática disponible cuando cambia el grado
+  useEffect(() => {
+    let activo = true
+    const verificarSeccion = async () => {
+      if (!isOpen || !formData.grado_id) {
+        setSeccionInfo(null)
+        setSeccionError('')
+        return
+      }
+
+      // Si estamos editando y mantiene su mismo grado con sección ya asignada
+      if (
+        currentStudent &&
+        Number(currentStudent.grado_id) === Number(formData.grado_id) &&
+        currentStudent.secciones?.letra
+      ) {
+        setSeccionInfo({
+          letra: currentStudent.secciones.letra,
+          esActual: true
+        })
+        setSeccionError('')
+        return
+      }
+
+      try {
+        setSeccionError('')
+        const disp = await estudianteService.calcularSeccionDisponible(
+          formData.grado_id,
+          currentStudent?.id || null
+        )
+        if (activo) setSeccionInfo(disp)
+      } catch (err) {
+        if (activo) {
+          setSeccionInfo(null)
+          setSeccionError(err.message)
+        }
+      }
+    }
+
+    verificarSeccion()
+    return () => {
+      activo = false
+    }
+  }, [formData.grado_id, isOpen, currentStudent])
+
   if (!isOpen) return null
 
-  // Filtrado dinámico de apoderados (muestra todos si el campo de búsqueda está vacío)
   const apoderadosFiltrados = apoderados.filter((apod) => {
     const u = getUsuario(apod)
     if (!searchParent.trim()) return true
@@ -125,20 +164,17 @@ export default function StudentModal({
     return dniStr.includes(busqueda) || nombreCompleto.includes(busqueda)
   })
 
-  // Seleccionar apoderado desde el buscador
   const handleSelectApoderado = (apod) => {
     setSelectedApoderado(apod)
     setFormData((prev) => ({ ...prev, apoderado_id: apod.id }))
     setSearchParent('')
   }
 
-  // Desvincular apoderado para elegir otro
   const handleClearApoderado = () => {
     setSelectedApoderado(null)
     setFormData((prev) => ({ ...prev, apoderado_id: '' }))
   }
 
-  // Calcular la edad exacta en base a la fecha de nacimiento
   const calcularEdad = (fecha) => {
     if (!fecha) return null
     const dob = new Date(fecha)
@@ -166,6 +202,11 @@ export default function StudentModal({
 
     if (!formData.apoderado_id) {
       setError('⚠️ Es obligatorio vincular un Apoderado/Padre de familia para matricular al estudiante.')
+      return
+    }
+
+    if (seccionError) {
+      setError(seccionError)
       return
     }
 
@@ -263,6 +304,21 @@ export default function StudentModal({
                   </select>
                   <GraduationCap className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 </div>
+
+                {/* Indicador de Sección Automática */}
+                {seccionInfo && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+                    <Layers className="h-3.5 w-3.5 shrink-0" />
+                    {seccionInfo.esActual
+                      ? `Sección asignada: "${seccionInfo.letra}"`
+                      : `Sección automática: "${seccionInfo.letra}" (${seccionInfo.ocupados}/${seccionInfo.limite} cupos)`}
+                  </p>
+                )}
+                {seccionError && (
+                  <p className="mt-1.5 text-[11px] font-bold text-red-600 bg-red-50 px-2.5 py-1 rounded-lg border border-red-200">
+                    {seccionError}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -355,7 +411,6 @@ export default function StudentModal({
               )}
             </div>
 
-            {/* Caso A: Ningún Apoderado Seleccionado (Buscador Activo) */}
             {!selectedApoderado ? (
               <div className="space-y-2">
                 <div className="relative">
@@ -369,7 +424,6 @@ export default function StudentModal({
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-blue-500" />
                 </div>
 
-                {/* Lista Desplegable de Apoderados */}
                 <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100">
                   {apoderadosFiltrados.length > 0 ? (
                     apoderadosFiltrados.map((apod) => {
@@ -405,7 +459,6 @@ export default function StudentModal({
                 </div>
               </div>
             ) : (
-              /* Caso B: Apoderado Ya Seleccionado (Card de Confirmación) */
               <div className="flex items-center justify-between rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5">
                 <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-emerald-600 p-2 text-white shadow-md shadow-emerald-600/20">
@@ -434,7 +487,7 @@ export default function StudentModal({
             )}
           </div>
 
-          {/* SECCIÓN 3: CARD VISUAL DE VINCULACIÓN (CONFIRMACIÓN PREVIA) */}
+          {/* SECCIÓN 3: CARD VISUAL DE VINCULACIÓN */}
           {formData.nombre && formData.apellido && selectedApoderado && (
             <div className="mt-4 rounded-2xl bg-linear-to-r from-blue-50 via-slate-50 to-emerald-50 p-4 border border-slate-200/80 shadow-inner">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 text-center mb-3">
@@ -442,7 +495,6 @@ export default function StudentModal({
               </p>
 
               <div className="flex items-center justify-between gap-2">
-                {/* Lado Izquierdo: Estudiante */}
                 <div className="flex-1 rounded-xl bg-white p-3 shadow-sm border border-slate-200 text-center">
                   <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 text-blue-600 mb-1">
                     <User className="h-5 w-5" />
@@ -451,11 +503,12 @@ export default function StudentModal({
                     {formData.nombre} {formData.apellido}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {edadAlumno !== null ? `${edadAlumno} años` : 'Edad no def.'} • {gradoSeleccionadoObj?.nombre || 'Grado sin def.'}
+                    {edadAlumno !== null ? `${edadAlumno} años` : 'Edad no def.'} •{' '}
+                    {gradoSeleccionadoObj?.nombre || 'Grado sin def.'}
+                    {seccionInfo?.letra ? ` - Sec. ${seccionInfo.letra}` : ''}
                   </p>
                 </div>
 
-                {/* Centro: Flecha Intermitente */}
                 <div className="flex flex-col items-center justify-center px-1">
                   <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                     Hijo / Carga
@@ -465,7 +518,6 @@ export default function StudentModal({
                   </div>
                 </div>
 
-                {/* Lado Derecho: Apoderado */}
                 <div className="flex-1 rounded-xl bg-white p-3 shadow-sm border border-slate-200 text-center">
                   <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 mb-1">
                     <ShieldCheck className="h-5 w-5" />
@@ -493,7 +545,7 @@ export default function StudentModal({
             </button>
             <button
               type="submit"
-              disabled={loading || !formData.apoderado_id}
+              disabled={loading || !formData.apoderado_id || Boolean(seccionError)}
               className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-700 transition-all disabled:opacity-50"
             >
               <Save className="h-4 w-4" />

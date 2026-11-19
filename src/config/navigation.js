@@ -3,8 +3,10 @@ import {
   Users, 
   Clock, 
   GraduationCap, 
+  UserCheck,
   BookOpen,
-  Settings 
+  Settings,
+  Calendar
 } from 'lucide-react'
 
 export const navigationConfig = [
@@ -24,13 +26,31 @@ export const navigationConfig = [
     title: 'Estudiantes',
     path: '/estudiantes',
     icon: GraduationCap,
-    roles: ['ADMIN', 'PROFESOR'],
+    roles: ['ADMIN'],
   },
   {
     title: 'Asistencia',
     path: '/asistencia',
     icon: Clock,
-    roles: ['ADMIN', 'PROFESOR', 'TRABAJADOR'],
+    roles: ['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE'],
+  },
+  {
+    title: 'Carga Académica',
+    path: '/carga-academica',
+    icon: UserCheck,
+    roles: ['ADMIN'],
+  },
+  {
+    title: 'Horarios',
+    path: '/horarios',
+    icon: Calendar,
+    roles: ['ADMIN'],
+  },
+  {
+    title: 'Mi Horario',
+    path: '/mi-horario',
+    icon: Calendar,
+    roles: ['PROFESOR', 'PADRE'],
   },
   {
     title: 'Calificaciones',

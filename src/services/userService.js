@@ -7,12 +7,12 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 const supabaseAdminSignUp = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    persistSession: false // Mantiene intacta la sesión actual del navegador
+    persistSession: false
   }
 })
 
 export const userService = {
-  // Obtener todos los usuarios con rol, ficha de trabajador y asignaciones de materias/grados
+  // Obtener todos los usuarios con rol y ficha de trabajador
   async getUsers() {
     const { data, error } = await supabase
       .from('usuarios')
@@ -31,11 +31,7 @@ export const userService = {
           id,
           departamento_id,
           cargo,
-          estado,
-          profesor_materia_seccion (
-            materia_id,
-            grado_id
-          )
+          estado
         )
       `)
       .order('creado_en', { ascending: false })
@@ -80,39 +76,8 @@ export const userService = {
     return data
   },
 
-  // Obtener materias para asignación docente
-  async getMaterias() {
-    const { data, error } = await supabase
-      .from('materias')
-      .select('id, nombre, codigo')
-      .order('nombre', { ascending: true })
-
-    if (error) {
-      console.error('Error al obtener materias:', error)
-      throw error
-    }
-
-    return data
-  },
-
-  // Obtener grados (Inicial y Primaria)
-  async getGrados() {
-    const { data, error } = await supabase
-      .from('grados')
-      .select('id, nombre, nivel_id, niveles_educativos(nombre)')
-      .order('id', { ascending: true })
-
-    if (error) {
-      console.error('Error al obtener grados:', error)
-      throw error
-    }
-
-    return data
-  },
-
-  // Crear usuario en Auth + public.usuarios + (apoderados / trabajadores / profesor_materia_seccion)
+  // Crear usuario en Auth + public.usuarios + (apoderados / trabajadores)
   async createUser(userData) {
-    // 1. Crear la cuenta usando el cliente aislado (no afecta la sesión del Admin)
     const { data: authData, error: authError } = await supabaseAdminSignUp.auth.signUp({
       email: userData.email,
       password: userData.password,
@@ -136,7 +101,6 @@ export const userService = {
       throw new Error('No se pudo generar el UUID del usuario en Supabase Auth.')
     }
 
-    // 2. Crear el registro público en la tabla 'usuarios'
     const { data: usuarioData, error: usuarioError } = await supabase
       .from('usuarios')
       .insert([
@@ -162,18 +126,15 @@ export const userService = {
     }
 
     const nuevoUsuario = usuarioData[0]
-
-    // Obtener el nombre del rol seleccionado
     let nombreRol = nuevoUsuario?.roles?.nombre?.toUpperCase() || ''
 
-    // Si por alguna razón el JOIN de roles vino vacío, consultamos directamente la tabla roles por el rol_id
     if (!nombreRol && userData.rol_id) {
       const { data: rolData } = await supabase
         .from('roles')
         .select('nombre')
         .eq('id', userData.rol_id)
         .maybeSingle()
-      
+
       nombreRol = rolData?.nombre?.toUpperCase() || ''
     }
 
@@ -182,29 +143,36 @@ export const userService = {
       nombreRol.includes('APODERADO') ||
       nombreRol.includes('FAMILIA')
 
-    // 3. Vincular con 'apoderados', 'trabajadores' o asignación académica
     try {
       const fechaHoy = new Date().toISOString().split('T')[0]
 
       if (esApoderado) {
-        // Ficha de apoderado vinculada a usuarios(id)
-        const { error: errorApoderado } = await supabase
+        const { data: apodExistente, error: errorCheckApod } = await supabase
           .from('apoderados')
-          .insert([{ usuario_id: nuevoUsuario.id }])
+          .select('id')
+          .eq('usuario_id', nuevoUsuario.id)
+          .maybeSingle()
 
-        if (errorApoderado) {
-          console.error('Error al insertar en apoderados:', errorApoderado)
-          throw errorApoderado
+        if (errorCheckApod) {
+          console.error('Error al verificar apoderado existente:', errorCheckApod)
+          throw errorCheckApod
         }
 
-        console.log('✅ Registro de Apoderado creado exitosamente para usuario:', nuevoUsuario.id)
+        if (!apodExistente) {
+          const { error: errorApoderado } = await supabase
+            .from('apoderados')
+            .insert([{ usuario_id: nuevoUsuario.id }])
 
+          if (errorApoderado) {
+            console.error('Error al insertar en apoderados:', errorApoderado)
+            throw errorApoderado
+          }
+        }
       } else if (!['KIOSKO', 'ESTUDIANTE'].includes(nombreRol)) {
         const esTrabajador = nombreRol === 'TRABAJADOR'
         const esProfesor = nombreRol === 'PROFESOR' || nombreRol === 'DOCENTE'
 
-        // Crear la ficha de trabajador
-        const { data: trabData, error: errorTrabajador } = await supabase
+        const { error: errorTrabajador } = await supabase
           .from('trabajadores')
           .insert([
             {
@@ -215,35 +183,8 @@ export const userService = {
               estado: 'activo'
             }
           ])
-          .select('id')
 
         if (errorTrabajador) throw errorTrabajador
-
-        const trabajadorId = trabData?.[0]?.id
-
-        // Si es PROFESOR y eligió materia o grado, asignamos en profesor_materia_seccion
-        if (esProfesor && trabajadorId && (userData.materia_id || userData.grado_id)) {
-          const { data: anioActivo } = await supabase
-            .from('anios_lectivos')
-            .select('id')
-            .eq('estado', 'ACTIVO')
-            .maybeSingle()
-
-          const { error: errorProfAsig } = await supabase
-            .from('profesor_materia_seccion')
-            .insert([
-              {
-                trabajador_id: trabajadorId,
-                materia_id: userData.materia_id ? Number(userData.materia_id) : null,
-                grado_id: userData.grado_id ? Number(userData.grado_id) : null,
-                anio_id: anioActivo?.id || null
-              }
-            ])
-
-          if (errorProfAsig) {
-            console.error('Error al asignar materia/grado al profesor:', errorProfAsig)
-          }
-        }
       }
     } catch (vincularError) {
       console.error('Error en la vinculación secundaria. Ejecutando Rollback...', vincularError)
@@ -254,7 +195,7 @@ export const userService = {
     return nuevoUsuario
   },
 
-  // Actualizar un usuario existente y su registro laboral/académico/apoderado
+  // Actualizar un usuario existente y su registro laboral/apoderado
   async updateUser(id, userData) {
     const { data: usuarioData, error: errorUsuario } = await supabase
       .from('usuarios')
@@ -287,7 +228,7 @@ export const userService = {
         .select('nombre')
         .eq('id', userData.rol_id)
         .maybeSingle()
-      
+
       nombreRol = rolData?.nombre?.toUpperCase() || ''
     }
 
@@ -318,8 +259,6 @@ export const userService = {
         .eq('usuario_id', id)
         .maybeSingle()
 
-      let trabajadorId = trabajadorExistente?.id
-
       if (trabajadorExistente) {
         await supabase
           .from('trabajadores')
@@ -330,7 +269,7 @@ export const userService = {
           .eq('usuario_id', id)
       } else {
         const fechaHoy = new Date().toISOString().split('T')[0]
-        const { data: nuevoTrab } = await supabase
+        await supabase
           .from('trabajadores')
           .insert([
             {
@@ -341,45 +280,6 @@ export const userService = {
               estado: 'activo'
             }
           ])
-          .select('id')
-
-        trabajadorId = nuevoTrab?.[0]?.id
-      }
-
-      // Actualización de asignación para Profesor
-      if (esProfesor && trabajadorId && (userData.materia_id || userData.grado_id)) {
-        const { data: asigExistente } = await supabase
-          .from('profesor_materia_seccion')
-          .select('id')
-          .eq('trabajador_id', trabajadorId)
-          .maybeSingle()
-
-        if (asigExistente) {
-          await supabase
-            .from('profesor_materia_seccion')
-            .update({
-              materia_id: userData.materia_id ? Number(userData.materia_id) : null,
-              grado_id: userData.grado_id ? Number(userData.grado_id) : null
-            })
-            .eq('id', asigExistente.id)
-        } else {
-          const { data: anioActivo } = await supabase
-            .from('anios_lectivos')
-            .select('id')
-            .eq('estado', 'ACTIVO')
-            .maybeSingle()
-
-          await supabase
-            .from('profesor_materia_seccion')
-            .insert([
-              {
-                trabajador_id: trabajadorId,
-                materia_id: userData.materia_id ? Number(userData.materia_id) : null,
-                grado_id: userData.grado_id ? Number(userData.grado_id) : null,
-                anio_id: anioActivo?.id || null
-              }
-            ])
-        }
       }
     }
 
