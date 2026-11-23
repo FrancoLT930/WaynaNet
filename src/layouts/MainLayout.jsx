@@ -156,76 +156,80 @@ export default function MainLayout() {
 
       {/* Área Principal de Contenido */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Navbar Superior */}
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+        {/* Navbar Superior Fija */}
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-3">
             {vistaSimple && (
               <Link
                 to="/dashboard"
-                className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-white text-xs shadow-xs"
-                title="Ir al inicio"
+                className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-700 flex items-center justify-center font-bold text-white text-xs shadow-xs transition-colors"
+                title="Volver al Menú Principal"
               >
                 IE
               </Link>
             )}
 
             <div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-800 leading-tight">
+              <Link
+                to="/dashboard"
+                className="text-base sm:text-lg font-bold text-slate-800 hover:text-blue-700 leading-tight transition-colors"
+              >
                 I.E.P. Rijch'ariy Wayna
-              </h1>
+              </Link>
               {vistaSimple && (
                 <p className="text-[11px] text-slate-400 font-medium">WaynaNet • Modo Simplificado</p>
               )}
             </div>
 
-            {/* Botón de retorno rápido cuando se navega dentro de un módulo en Vista Simplificada */}
+            {/* Botón prominente de retorno al Menú Principal en Vista Simplificada */}
             {vistaSimple && !isEnDashboard && (
               <Link
                 to="/dashboard"
-                className="ml-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shadow-xs"
+                className="ml-1 sm:ml-3 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-sm"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
+                <ArrowLeft className="w-4 h-4" />
                 <span>Menú Principal</span>
               </Link>
             )}
           </div>
 
-          {/* Controles derechos: Switch Dual-Mode + Perfil */}
+          {/* Controles derechos: Switch Dual-Mode (solo en Dashboard) + Perfil */}
           <div className="flex items-center gap-3 sm:gap-4">
-            {/* Switch Vista Detallada / Vista Simplificada */}
-            <div
-              className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200"
-              role="group"
-              aria-label="Selector de modo de interfaz"
-            >
-              <button
-                type="button"
-                onClick={() => setVistaSimple(false)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  !vistaSimple
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-                title="Interfaz completa con menú lateral y métricas"
+            {isEnDashboard && (
+              <div
+                className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200"
+                role="group"
+                aria-label="Selector de modo de interfaz"
               >
-                <PanelLeft className="w-3.5 h-3.5 text-blue-600" />
-                <span className="hidden sm:inline">Detallada</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setVistaSimple(false)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    !vistaSimple
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                  title="Interfaz completa con menú lateral y métricas"
+                >
+                  <PanelLeft className="w-3.5 h-3.5 text-blue-600" />
+                  <span className="hidden sm:inline">Detallada</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setVistaSimple(true)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  vistaSimple
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-                title="Interfaz simplificada con botones grandes de acceso rápido"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Simplificada</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setVistaSimple(true)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    vistaSimple
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                  title="Interfaz simplificada con botones grandes de acceso rápido"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Simplificada</span>
+                </button>
+              </div>
+            )}
 
             {/* Perfil del Usuario Conectado */}
             <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">

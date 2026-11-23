@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   CreditCard,
   Smartphone,
@@ -32,19 +32,31 @@ const METODOS_PAGO = [
     id: 'Yape / Plin',
     titulo: 'Yape / Plin',
     descripcion: 'Pago instantáneo con billetera digital',
-    icon: Smartphone
+    icon: Smartphone,
+    cardActivo: 'border-purple-600 bg-gradient-to-r from-purple-50/90 via-fuchsia-50/60 to-cyan-50/90 ring-1 ring-purple-600',
+    iconActivo: 'bg-gradient-to-br from-purple-600 to-cyan-500 text-white shadow-xs',
+    iconInactivo: 'bg-gradient-to-br from-purple-100 to-cyan-100 text-purple-700',
+    botonConfirmar: 'bg-gradient-to-r from-purple-600 to-cyan-600 hover:from-purple-700 hover:to-cyan-700'
   },
   {
     id: 'Tarjeta de Débito / Crédito',
     titulo: 'Tarjeta de Débito / Crédito',
     descripcion: 'Visa, Mastercard o American Express',
-    icon: CreditCard
+    icon: CreditCard,
+    cardActivo: 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600',
+    iconActivo: 'bg-emerald-600 text-white shadow-xs',
+    iconInactivo: 'bg-emerald-50 text-emerald-600',
+    botonConfirmar: 'bg-emerald-600 hover:bg-emerald-700'
   },
   {
     id: 'Transferencia Bancaria',
     titulo: 'Transferencia Bancaria',
     descripcion: 'BCP, Interbank, BBVA o Scotiabank',
-    icon: Building2
+    icon: Building2,
+    cardActivo: 'border-amber-600 bg-amber-50/70 ring-1 ring-amber-600',
+    iconActivo: 'bg-amber-600 text-white shadow-xs',
+    iconInactivo: 'bg-amber-50 text-amber-600',
+    botonConfirmar: 'bg-amber-600 hover:bg-amber-700'
   }
 ]
 
@@ -80,6 +92,19 @@ export default function MisPensiones() {
     }
   }
 
+  // Ordenar: Pendientes arriba (Nov -> Dic), Cancelados abajo del más reciente al más antiguo (Oct -> Mar)
+  const pensionesOrdenadas = useMemo(() => {
+    return [...pensiones].sort((a, b) => {
+      if (a.estado !== b.estado) {
+        return a.estado === 'PENDIENTE' ? -1 : 1
+      }
+      if (a.estado === 'PENDIENTE') {
+        return Number(a.mes) - Number(b.mes)
+      }
+      return Number(b.mes) - Number(a.mes)
+    })
+  }, [pensiones])
+
   const abrirModalPago = (pension) => {
     setCuotaSeleccionada(pension)
     setMetodoSeleccionado('Yape / Plin')
@@ -98,7 +123,6 @@ export default function MisPensiones() {
     try {
       setEstadoModal('pagando')
 
-      // Simulación visual de pasarela de pago (1.6s) + guardado real en Supabase
       const [actualizada] = await Promise.all([
         pensionesService.registrarPago(cuotaSeleccionada.id, metodoSeleccionado),
         new Promise((resolve) => setTimeout(resolve, 1600))
@@ -118,6 +142,7 @@ export default function MisPensiones() {
   const infoFamiliar = pensiones[0] || null
   const pendientes = pensiones.filter((p) => p.estado === 'PENDIENTE')
   const cuotaMesActual = pensiones.find((p) => p.mes === MES_ACTUAL_DEMO)
+  const metodoActualObj = METODOS_PAGO.find((m) => m.id === metodoSeleccionado) || METODOS_PAGO[0]
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -191,7 +216,7 @@ export default function MisPensiones() {
             </div>
 
             {/* Tarjeta de Acción Rápida (Mes Actual) */}
-            <div className="bg-linear-to-br from-slate-900 to-blue-950 text-white rounded-2xl p-6 shadow-sm flex flex-col justify-between">
+            <div className="bg-gradient-to-br from-slate-900 to-blue-950 text-white rounded-2xl p-6 shadow-sm flex flex-col justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-blue-200">
                   Pensión de {MESES[MES_ACTUAL_DEMO]} 2026
@@ -232,18 +257,20 @@ export default function MisPensiones() {
                 <Calendar className="w-4 h-4 text-blue-600" />
                 Cronograma de Pensiones 2026
               </h3>
-              <span className="text-xs text-slate-400">Marzo — Diciembre</span>
+              <span className="text-xs text-slate-400">Pendientes primero</span>
             </div>
 
             <div className="divide-y divide-slate-100">
-              {pensiones.map((p) => {
+              {pensionesOrdenadas.map((p) => {
                 const isCancelado = p.estado === 'CANCELADO'
                 const isAdelanto = !isCancelado && p.mes > MES_ACTUAL_DEMO
 
                 return (
                   <div
                     key={p.id}
-                    className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                    className={`px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                      !isCancelado ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50/70'
+                    }`}
                   >
                     <div className="flex items-center gap-3.5">
                       <div
@@ -252,7 +279,7 @@ export default function MisPensiones() {
                             ? 'bg-emerald-50 text-emerald-700'
                             : isAdelanto
                             ? 'bg-sky-50 text-sky-700'
-                            : 'bg-amber-50 text-amber-700'
+                            : 'bg-amber-100 text-amber-800'
                         }`}
                       >
                         {MESES[p.mes]?.slice(0, 3).toUpperCase()}
@@ -289,7 +316,7 @@ export default function MisPensiones() {
                       </span>
 
                       {isCancelado ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold min-w-31.25 justify-center">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold min-w-[125px] justify-center">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Cancelado
                         </span>
@@ -297,7 +324,7 @@ export default function MisPensiones() {
                         <button
                           type="button"
                           onClick={() => abrirModalPago(p)}
-                          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer min-w-36.25 ${
+                          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer min-w-[145px] ${
                             isAdelanto
                               ? 'bg-sky-600 hover:bg-sky-700 text-white'
                               : 'bg-blue-600 hover:bg-blue-700 text-white shadow-2xs'
@@ -358,14 +385,12 @@ export default function MisPensiones() {
                         type="button"
                         onClick={() => setMetodoSeleccionado(m.id)}
                         className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3.5 transition-all cursor-pointer ${
-                          activo
-                            ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
-                            : 'border-slate-200 hover:bg-slate-50'
+                          activo ? m.cardActivo : 'border-slate-200 hover:bg-slate-50'
                         }`}
                       >
                         <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                            activo ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
+                            activo ? m.iconActivo : m.iconInactivo
                           }`}
                         >
                           <Icon className="w-5 h-5" />
@@ -382,7 +407,7 @@ export default function MisPensiones() {
                 <button
                   type="button"
                   onClick={confirmarPagoSimulado}
-                  className="w-full py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
+                  className={`w-full py-3 rounded-2xl text-white text-sm font-bold shadow-sm transition-all cursor-pointer ${metodoActualObj.botonConfirmar}`}
                 >
                   Confirmar y Pagar S/ {Number(cuotaSeleccionada.monto).toFixed(2)}
                 </button>

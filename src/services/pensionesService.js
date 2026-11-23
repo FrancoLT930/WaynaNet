@@ -51,28 +51,47 @@ export const pensionesService = {
   },
 
   /**
-   * Lista todas las pensiones del año con datos del apoderado (para ADMIN)
+   * Lista todas las pensiones del año paginando en bloques de 1,000
+   * para traer los 1,810 registros completos sin corte del servidor
    */
   async getTodasLasPensiones(anio = 2026) {
-    const { data, error } = await supabase
-      .from('pensiones')
-      .select(`
-        *,
-        apoderados (
-          id,
-          usuarios (
-            dni,
-            nombre,
-            apellido,
-            email
-          )
-        )
-      `)
-      .eq('anio', anio)
-      .order('mes', { ascending: true })
-      .range(0, 4999)
+    const pageSize = 1000
+    let from = 0
+    let todosLosRegistros = []
+    let hayMas = true
 
-    if (error) throw new Error(`Error al listar pensiones: ${error.message}`)
-    return data || []
+    while (hayMas) {
+      const { data, error } = await supabase
+        .from('pensiones')
+        .select(`
+          *,
+          apoderados (
+            id,
+            usuarios (
+              dni,
+              nombre,
+              apellido,
+              email
+            )
+          )
+        `)
+        .eq('anio', anio)
+        .order('mes', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1)
+
+      if (error) throw new Error(`Error al listar pensiones: ${error.message}`)
+
+      const bloque = data || []
+      todosLosRegistros = todosLosRegistros.concat(bloque)
+
+      if (bloque.length < pageSize) {
+        hayMas = false
+      } else {
+        from += pageSize
+      }
+    }
+
+    return todosLosRegistros
   }
 }

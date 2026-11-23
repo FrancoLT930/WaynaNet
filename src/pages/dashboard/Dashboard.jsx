@@ -1,5 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
+import {
+  Chart as ChartJS,
+  ArcElement,
+  Tooltip,
+  Legend
+} from 'chart.js'
+import { Doughnut } from 'react-chartjs-2'
 import {
   Users,
   Briefcase,
@@ -10,23 +17,120 @@ import {
   Settings,
   Calendar,
   FileText,
+  CreditCard,
+  Wallet,
   ArrowUpRight,
-  CheckCircle2,
   AlertTriangle,
   Sparkles,
-  ChevronRight
+  ChevronRight,
+  ChevronLeft,
+  PieChart,
+  Coffee
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { supabase } from '../../lib/supabaseClient'
 import { attendanceService } from '../../services/attendanceService'
 import { boletasService } from '../../services/boletasService'
 import { horariosService } from '../../services/horariosService'
+import { pensionesService } from '../../services/pensionesService'
+
+ChartJS.register(ArcElement, Tooltip, Legend)
 
 const MESES_ES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ]
 
+const MESES_ESCOLARES = [
+  { num: 3, nombre: 'Marzo' },
+  { num: 4, nombre: 'Abril' },
+  { num: 5, nombre: 'Mayo' },
+  { num: 6, nombre: 'Junio' },
+  { num: 7, nombre: 'Julio' },
+  { num: 8, nombre: 'Agosto' },
+  { num: 9, nombre: 'Septiembre' },
+  { num: 10, nombre: 'Octubre' },
+  { num: 11, nombre: 'Noviembre' },
+  { num: 12, nombre: 'Diciembre' }
+]
+
 const DIAS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+
+const DIAS_SEMANA_HORARIO = [
+  { id: 1, nombre: 'Lunes' },
+  { id: 2, nombre: 'Martes' },
+  { id: 3, nombre: 'Miércoles' },
+  { id: 4, nombre: 'Jueves' },
+  { id: 5, nombre: 'Viernes' }
+]
+
+const MES_ACTUAL_DEFECTO = 11 // Noviembre 2026
+
+const PALETA_CURSOS = [
+  { card: 'bg-blue-50/90 border-blue-200 text-blue-950', badge: 'bg-blue-600 text-white', sub: 'text-blue-700' },
+  { card: 'bg-emerald-50/90 border-emerald-200 text-emerald-950', badge: 'bg-emerald-600 text-white', sub: 'text-emerald-700' },
+  { card: 'bg-violet-50/90 border-violet-200 text-violet-950', badge: 'bg-violet-600 text-white', sub: 'text-violet-700' },
+  { card: 'bg-amber-50/90 border-amber-200 text-amber-950', badge: 'bg-amber-600 text-white', sub: 'text-amber-700' },
+  { card: 'bg-rose-50/90 border-rose-200 text-rose-950', badge: 'bg-rose-600 text-white', sub: 'text-rose-700' },
+  { card: 'bg-cyan-50/90 border-cyan-200 text-cyan-950', badge: 'bg-cyan-600 text-white', sub: 'text-cyan-700' },
+  { card: 'bg-indigo-50/90 border-indigo-200 text-indigo-950', badge: 'bg-indigo-600 text-white', sub: 'text-indigo-700' },
+  { card: 'bg-orange-50/90 border-orange-200 text-orange-950', badge: 'bg-orange-600 text-white', sub: 'text-orange-700' },
+  { card: 'bg-teal-50/90 border-teal-200 text-teal-950', badge: 'bg-teal-600 text-white', sub: 'text-teal-700' }
+]
+
+function getColorCurso(materiaId, materiaNombre = '') {
+  const clave = Number(materiaId) || [...materiaNombre].reduce((acc, ch) => acc + ch.charCodeAt(0), 0)
+  return PALETA_CURSOS[Math.abs(clave) % PALETA_CURSOS.length]
+}
+
+const horaAMinutos = (hhmm) => {
+  const [h, m] = (hhmm || '00:00').slice(0, 5).split(':').map(Number)
+  return h * 60 + m
+}
+
+function construirGrillaAtomica(bloques) {
+  if (!bloques || bloques.length === 0) return []
+
+  const puntosSet = new Set()
+  for (const b of bloques) {
+    puntosSet.add((b.hora_inicio || '').slice(0, 5))
+    puntosSet.add((b.hora_fin || '').slice(0, 5))
+  }
+
+  const puntos = Array.from(puntosSet).sort((a, b) => a.localeCompare(b))
+  const filas = []
+
+  for (let i = 0; i < puntos.length - 1; i++) {
+    const ini = puntos[i]
+    const fin = puntos[i + 1]
+    const duracionMin = horaAMinutos(fin) - horaAMinutos(ini)
+
+    const hayClaseEnIntervalo = bloques.some((b) => {
+      const bIni = (b.hora_inicio || '').slice(0, 5)
+      const bFin = (b.hora_fin || '').slice(0, 5)
+      return bIni < fin && bFin > ini
+    })
+
+    if (hayClaseEnIntervalo) {
+      filas.push({
+        tipo: 'CLASE',
+        key: `${ini}-${fin}`,
+        inicio: ini,
+        fin
+      })
+    } else if (duracionMin >= 15) {
+      filas.push({
+        tipo: 'RECREO',
+        key: `recreo-${ini}-${fin}`,
+        inicio: ini,
+        fin,
+        minutos: duracionMin
+      })
+    }
+  }
+
+  return filas
+}
 
 const PASTEL_STYLES = {
   blue: {
@@ -64,6 +168,11 @@ const PASTEL_STYLES = {
     iconWrap: 'bg-sky-600/10 text-sky-600',
     arrow: 'text-sky-400 group-hover:text-sky-600'
   },
+  teal: {
+    card: 'bg-teal-50/90 hover:bg-teal-100/80 border-teal-200/80',
+    iconWrap: 'bg-teal-600/10 text-teal-700',
+    arrow: 'text-teal-500 group-hover:text-teal-700'
+  },
   slate: {
     card: 'bg-slate-100/90 hover:bg-slate-200/70 border-slate-200',
     iconWrap: 'bg-slate-600/10 text-slate-700',
@@ -86,6 +195,88 @@ function formatearFechaLarga() {
   return `${DIAS_ES[hoy.getDay()]}, ${hoy.getDate()} de ${MESES_ES[hoy.getMonth()]} de ${hoy.getFullYear()}`
 }
 
+// Ordena grados de menor a mayor: 3 años -> 4 años -> 5 años -> 1ro Primaria -> ... -> 6to Primaria
+function obtenerPesoGrado(nombre = '') {
+  const txt = nombre.toLowerCase()
+  const matchNum = txt.match(/(\d+)/)
+  const num = matchNum ? parseInt(matchNum[1], 10) : 99
+
+  if (txt.includes('año') || txt.includes('inicial')) {
+    return num // 3, 4, 5
+  }
+  if (txt.includes('primaria')) {
+    return 10 + num // 11..16
+  }
+  if (txt.includes('secundaria')) {
+    return 20 + num // 21..25
+  }
+  return 50 + num
+}
+
+// Obtiene resumen mensual de asistencia de estudiantes (paginado en bloques de 1,000)
+async function obtenerResumenAsistenciaMensual(anio, mes, totalEstudiantes) {
+  const fechaInicio = `${anio}-${String(mes).padStart(2, '0')}-01`
+  const ultimoDia = new Date(anio, mes, 0).getDate()
+  const fechaFin = `${anio}-${String(mes).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`
+  const hoyStr = getFechaLocalISO()
+
+  const pageSize = 1000
+  let from = 0
+  let registros = []
+  let hayMas = true
+
+  while (hayMas) {
+    const { data, error } = await supabase
+      .from('asistencia_estudiantes')
+      .select('estado, fecha')
+      .gte('fecha', fechaInicio)
+      .lte('fecha', fechaFin)
+      .range(from, from + pageSize - 1)
+
+    if (error) {
+      console.error('Error al consultar asistencia mensual:', error)
+      break
+    }
+
+    const bloque = data || []
+    registros = registros.concat(bloque)
+
+    if (bloque.length < pageSize) {
+      hayMas = false
+    } else {
+      from += pageSize
+    }
+  }
+
+  let puntuales = 0
+  let tardanzas = 0
+  let faltasExplicitas = 0
+
+  for (const r of registros) {
+    if (r.estado === 'PRESENTE' || r.estado === 'PUNTUAL') puntuales += 1
+    else if (r.estado === 'TARDANZA') tardanzas += 1
+    else if (r.estado === 'FALTA') faltasExplicitas += 1
+  }
+
+  let diasHabilesTranscurridos = 0
+  const tieneRegistrosHoy = registros.some((r) => r.fecha === hoyStr)
+
+  for (let d = 1; d <= ultimoDia; d++) {
+    const fechaIter = `${anio}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    const diaSem = new Date(anio, mes - 1, d).getDay()
+    if (diaSem === 0 || diaSem === 6) continue
+    if (fechaIter < hoyStr || (fechaIter === hoyStr && tieneRegistrosHoy)) {
+      diasHabilesTranscurridos += 1
+    }
+  }
+
+  const totalEsperado = totalEstudiantes * diasHabilesTranscurridos
+  const faltasImplicitas = Math.max(0, totalEsperado - (puntuales + tardanzas + faltasExplicitas))
+  const faltas = faltasExplicitas + faltasImplicitas
+
+  return { puntuales, tardanzas, faltas, diasHabilesTranscurridos }
+}
+
 export default function Dashboard() {
   const { profile } = useAuth()
   const outletContext = useOutletContext()
@@ -102,13 +293,27 @@ export default function Dashboard() {
   const [staffData, setStaffData] = useState(null)
   const [padreData, setPadreData] = useState(null)
 
+  // Selector de mes para el Dashboard Admin (Marzo = 3 ... Diciembre = 12)
+  const [mesSeleccionado, setMesSeleccionado] = useState(MES_ACTUAL_DEFECTO)
+  const [metricasPeriodoAdmin, setMetricasPeriodoAdmin] = useState(null)
+  const [loadingPeriodo, setLoadingPeriodo] = useState(false)
+
+  // Visor general de horarios por grado (Solo lectura para Admin)
+  const [gradosOrdenados, setGradosOrdenados] = useState([])
+  const [seccionesCatalogo, setSeccionesCatalogo] = useState([])
+  const [indiceGradoHorario, setIndiceGradoHorario] = useState(0)
+  const [seccionHorarioId, setSeccionHorarioId] = useState(null)
+  const [bloquesHorarioVisor, setBloquesHorarioVisor] = useState([])
+  const [loadingHorarioVisor, setLoadingHorarioVisor] = useState(false)
+
   const hoy = new Date()
   const fechaHoy = getFechaLocalISO()
   const mesActualStr = getMesLocalISO()
-  const anioActual = hoy.getFullYear()
   const mesActualNum = hoy.getMonth() + 1
-  const diaSemanaActual = hoy.getDay() === 0 ? 7 : hoy.getDay()
+  const hoyDiaSemana = hoy.getDay()
+  const diaSemanaActual = hoyDiaSemana === 0 ? 7 : hoyDiaSemana
 
+  // Carga inicial principal por rol
   useEffect(() => {
     if (!profile?.id) return
     cargarDatosDashboard()
@@ -119,10 +324,18 @@ export default function Dashboard() {
       setLoading(true)
 
       if (isAdmin) {
-        const [estudiantesHoy, trabajadoresHoy, boletasMes] = await Promise.all([
+        const [
+          estudiantesHoy,
+          trabajadoresHoy,
+          todasPensiones,
+          gradosRaw,
+          seccionesRes
+        ] = await Promise.all([
           attendanceService.getStudentAttendanceReport(fechaHoy),
           attendanceService.getWorkerAttendanceReport(fechaHoy),
-          boletasService.getEstadoMensualPersonal(anioActual, mesActualNum)
+          pensionesService.getTodasLasPensiones(2026),
+          attendanceService.getGrados(),
+          supabase.from('secciones').select('id, letra').order('id', { ascending: true })
         ])
 
         const estPresentes = estudiantesHoy.filter(
@@ -143,22 +356,17 @@ export default function Dashboard() {
             !t.horaSalida
         )
 
-        const boletasPublicadas = boletasMes.filter((b) => Boolean(b.boleta)).length
-        const boletasPendientes = boletasMes.filter((b) => !b.boleta)
+        // Ordenar catálogo de grados de 3 años hasta 6to Primaria
+        const gradosSorted = [...(gradosRaw || [])].sort(
+          (a, b) => obtenerPesoGrado(a.nombre) - obtenerPesoGrado(b.nombre)
+        )
+        const secs = seccionesRes?.data || []
 
-        const mapaGrados = new Map()
-        for (const est of estudiantesHoy) {
-          const g = est.grado || 'Sin Grado'
-          if (!mapaGrados.has(g)) {
-            mapaGrados.set(g, { grado: g, total: 0, presentes: 0, tardanzas: 0, faltas: 0 })
-          }
-          const item = mapaGrados.get(g)
-          item.total += 1
-          if (est.estado === 'PRESENTE' || est.estado === 'PUNTUAL') item.presentes += 1
-          else if (est.estado === 'TARDANZA') {
-            item.presentes += 1
-            item.tardanzas += 1
-          } else if (est.estado === 'FALTA') item.faltas += 1
+        setGradosOrdenados(gradosSorted)
+        setSeccionesCatalogo(secs)
+        setIndiceGradoHorario(0)
+        if (secs.length > 0) {
+          setSeccionHorarioId(secs[0].id)
         }
 
         setAdminData({
@@ -170,10 +378,7 @@ export default function Dashboard() {
           totalTrabajadores: trabajadoresHoy.length,
           trabPresentes,
           trabSalidasPendientes,
-          boletasPublicadas,
-          totalPersonalBoletas: boletasMes.length,
-          boletasPendientes,
-          resumenGrados: Array.from(mapaGrados.values())
+          todasPensiones: todasPensiones || []
         })
       } else if (isProfesor || isTrabajador) {
         const [asistenciasMes, misBoletas, horarioDocente] = await Promise.all([
@@ -203,9 +408,10 @@ export default function Dashboard() {
           clasesHoy
         })
       } else if (isPadre) {
-        const [{ hijos, registros }, hijosHorarios] = await Promise.all([
+        const [{ hijos, registros }, hijosHorarios, misPensiones] = await Promise.all([
           attendanceService.getChildrenAttendance(profile.id, mesActualStr),
-          horariosService.getHijosYHorariosPorApoderado(profile.id)
+          horariosService.getHijosYHorariosPorApoderado(profile.id),
+          pensionesService.getMisPensiones(profile.id, 2026)
         ])
 
         const hijosResumen = (hijos || []).map((h) => {
@@ -229,9 +435,11 @@ export default function Dashboard() {
           }
         })
 
+        const cuotaActual = (misPensiones || []).find((p) => Number(p.mes) === MES_ACTUAL_DEFECTO) || null
+
         setPadreData({
           hijosResumen,
-          ultimosRegistros: (registros || []).slice(0, 6)
+          cuotaActual
         })
       }
     } catch (err) {
@@ -241,10 +449,188 @@ export default function Dashboard() {
     }
   }
 
+  // Recalcular KPIs y gráficos del Admin al cambiar de mes (Marzo - Diciembre 2026)
+  useEffect(() => {
+    if (!isAdmin || !adminData) return
+
+    let activo = true
+    const actualizarPorMes = async () => {
+      try {
+        setLoadingPeriodo(true)
+
+        const [boletasMes, resumenAsistenciaMes] = await Promise.all([
+          boletasService.getEstadoMensualPersonal(2026, mesSeleccionado),
+          obtenerResumenAsistenciaMensual(2026, mesSeleccionado, adminData.totalEstudiantes)
+        ])
+
+        if (!activo) return
+
+        const boletasPublicadas = boletasMes.filter((b) => Boolean(b.boleta)).length
+        const boletasPendientes = boletasMes.filter((b) => !b.boleta)
+
+        const pensionesMes = (adminData.todasPensiones || []).filter(
+          (p) => Number(p.mes) === Number(mesSeleccionado)
+        )
+        const pensionesCanceladas = pensionesMes.filter((p) => p.estado === 'CANCELADO')
+        const pensionesPendientes = pensionesMes.filter((p) => p.estado === 'PENDIENTE')
+        const recaudadoMes = pensionesCanceladas.reduce(
+          (acc, p) => acc + Number(p.monto || 0),
+          0
+        )
+
+        setMetricasPeriodoAdmin({
+          boletasPublicadas,
+          totalPersonalBoletas: boletasMes.length,
+          boletasPendientes,
+          recaudadoMes,
+          pensionesCanceladasCount: pensionesCanceladas.length,
+          pensionesPendientesCount: pensionesPendientes.length,
+          totalFamiliasPensiones: pensionesMes.length,
+          asistenciaMes: resumenAsistenciaMes
+        })
+      } catch (err) {
+        console.error('Error al actualizar periodo:', err)
+      } finally {
+        if (activo) setLoadingPeriodo(false)
+      }
+    }
+
+    actualizarPorMes()
+    return () => {
+      activo = false
+    }
+  }, [isAdmin, adminData, mesSeleccionado])
+
+  // Cargar bloques del horario para el grado/sección seleccionado en el visor del Admin
+  useEffect(() => {
+    if (!isAdmin || gradosOrdenados.length === 0 || !seccionHorarioId) return
+
+    const gradoActual = gradosOrdenados[indiceGradoHorario]
+    if (!gradoActual) return
+
+    let activo = true
+    const cargarHorarioSalon = async () => {
+      try {
+        setLoadingHorarioVisor(true)
+        const data = await horariosService.getHorarioPorSalon(gradoActual.id, seccionHorarioId)
+        if (activo) setBloquesHorarioVisor(data || [])
+      } catch (err) {
+        console.error('Error al cargar visor de horario:', err)
+        if (activo) setBloquesHorarioVisor([])
+      } finally {
+        if (activo) setLoadingHorarioVisor(false)
+      }
+    }
+
+    cargarHorarioSalon()
+    return () => {
+      activo = false
+    }
+  }, [isAdmin, gradosOrdenados, indiceGradoHorario, seccionHorarioId])
+
+  // Grilla atómica y leyenda de cursos del visor de horarios (estilo MiHorarioPage)
+  const filasHorariasVisor = useMemo(
+    () => construirGrillaAtomica(bloquesHorarioVisor),
+    [bloquesHorarioVisor]
+  )
+
+  const cursosUnicosVisor = useMemo(() => {
+    return Array.from(
+      new Map(
+        bloquesHorarioVisor.map((b) => {
+          const mat = b.profesor_materia_seccion?.materias
+          const id = mat?.id || b.profesor_materia_seccion?.materia_id || mat?.nombre
+          return [id, { id, nombre: mat?.nombre || 'Curso' }]
+        })
+      ).values()
+    )
+  }, [bloquesHorarioVisor])
+
+  // Datos y configuración de Chart.js para Asistencia Mensual
+  const chartAsistencia = useMemo(() => {
+    const asis = metricasPeriodoAdmin?.asistenciaMes || { puntuales: 0, tardanzas: 0, faltas: 0 }
+    const total = asis.puntuales + asis.tardanzas + asis.faltas
+    const pctPuntualidad = total > 0 ? Math.round((asis.puntuales / total) * 100) : 0
+
+    return {
+      total,
+      pctPuntualidad,
+      puntuales: asis.puntuales,
+      tardanzas: asis.tardanzas,
+      faltas: asis.faltas,
+      data: {
+        labels: ['Puntuales', 'Tardanzas', 'Faltas'],
+        datasets: [
+          {
+            data: total > 0 ? [asis.puntuales, asis.tardanzas, asis.faltas] : [1],
+            backgroundColor: total > 0 ? ['#10b981', '#f59e0b', '#f43f5e'] : ['#e2e8f0'],
+            borderColor: '#ffffff',
+            borderWidth: 3,
+            hoverOffset: 4
+          }
+        ]
+      }
+    }
+  }, [metricasPeriodoAdmin])
+
+  // Datos y configuración de Chart.js para Pensiones del Mes
+  const chartPensiones = useMemo(() => {
+    const canceladas = metricasPeriodoAdmin?.pensionesCanceladasCount || 0
+    const pendientes = metricasPeriodoAdmin?.pensionesPendientesCount || 0
+    const total = canceladas + pendientes
+    const pctPagado = total > 0 ? Math.round((canceladas / total) * 100) : 0
+
+    return {
+      total,
+      pctPagado,
+      canceladas,
+      pendientes,
+      data: {
+        labels: ['Canceladas', 'Pendientes'],
+        datasets: [
+          {
+            data: total > 0 ? [canceladas, pendientes] : [1],
+            backgroundColor: total > 0 ? ['#10b981', '#f59e0b'] : ['#e2e8f0'],
+            borderColor: '#ffffff',
+            borderWidth: 3,
+            hoverOffset: 4
+          }
+        ]
+      }
+    }
+  }, [metricasPeriodoAdmin])
+
+  const doughnutOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    cutout: '70%',
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: (ctx) => {
+            const dataset = ctx.dataset.data
+            const sum = dataset.reduce((a, b) => a + b, 0)
+            const val = ctx.parsed || 0
+            const pct = sum > 0 ? ((val / sum) * 100).toFixed(1) : 0
+            return ` ${ctx.label}: ${val} (${pct}%)`
+          }
+        }
+      }
+    }
+  }
+
   // Definición de botones con paleta Modern SaaS Pastel por rol para la VISTA SIMPLIFICADA
   const getAccionesSimplificadas = () => {
     if (isAdmin) {
       return [
+        {
+          title: 'Pensiones',
+          subtitle: 'Control de pagos y recaudación familiar',
+          path: '/pensiones',
+          icon: CreditCard,
+          color: 'emerald'
+        },
         {
           title: 'Control de Asistencia',
           subtitle: 'Ver quiénes ingresaron hoy y tardanzas',
@@ -271,7 +657,7 @@ export default function Dashboard() {
           subtitle: 'Asignar cursos a docentes',
           path: '/carga-academica',
           icon: UserCheck,
-          color: 'emerald'
+          color: 'teal'
         },
         {
           title: 'Horarios Escolares',
@@ -359,6 +745,13 @@ export default function Dashboard() {
     // PADRE
     return [
       {
+        title: 'Mis Pensiones',
+        subtitle: 'Pagar y revisar mensualidades escolares',
+        path: '/mis-pensiones',
+        icon: CreditCard,
+        color: 'amber'
+      },
+      {
         title: 'Asistencia de mis Hijos',
         subtitle: 'Revisar ingresos al colegio del mes',
         path: '/asistencia',
@@ -390,7 +783,6 @@ export default function Dashboard() {
 
     return (
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Banner Hero Institucional */}
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-blue-950 to-blue-900 text-white p-6 sm:p-8 shadow-md">
           <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div className="space-y-2">
@@ -406,12 +798,11 @@ export default function Dashboard() {
               </p>
             </div>
 
-            {/* Píldora de estado rápido del día según rol */}
             {!loading && (
-              <div className="bg-white/10 border border-white/15 backdrop-blur-xs rounded-2xl p-4 min-w-[230px]">
+              <div className="bg-white/10 border border-white/15 backdrop-blur-xs rounded-2xl p-4 min-w-[245px]">
                 {isAdmin && adminData && (
                   <div className="space-y-1">
-                    <p className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">Resumen de Hoy</p>
+                    <p className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">Resumen Operativo</p>
                     <p className="text-lg font-extrabold text-white">
                       {adminData.estadoEspecialEst === 'NO_LABORABLE'
                         ? 'Fin de Semana'
@@ -419,8 +810,8 @@ export default function Dashboard() {
                         ? 'Periodo Vacacional'
                         : `${adminData.estPresentes} / ${adminData.totalEstudiantes} Alumnos`}
                     </p>
-                    <p className="text-xs text-blue-100">
-                      Boletas {MESES_ES[mesActualNum - 1]}: {adminData.boletasPublicadas}/{adminData.totalPersonalBoletas}
+                    <p className="text-xs text-emerald-300 font-mono font-semibold">
+                      Pensiones {MESES_ES[mesSeleccionado - 1]}: S/ {(metricasPeriodoAdmin?.recaudadoMes || 0).toFixed(2)}
                     </p>
                   </div>
                 )}
@@ -442,23 +833,35 @@ export default function Dashboard() {
                 )}
 
                 {isPadre && padreData && (
-                  <div className="space-y-1">
-                    <p className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">Estado Escolar Hoy</p>
-                    {padreData.hijosResumen.length === 0 ? (
-                      <p className="text-sm font-bold text-white">Sin estudiantes vinculados</p>
-                    ) : (
-                      padreData.hijosResumen.map((h) => (
-                        <p key={h.id} className="text-xs text-white font-semibold">
-                          • {h.nombreCompleto.split(' ')[0]}:{' '}
-                          <span className="text-amber-300">
-                            {h.hoyReg
-                              ? `Ingresó ${h.hoyReg.horaEntrada?.slice(0, 5)}`
-                              : diaSemanaActual >= 6
-                              ? 'Fin de semana'
-                              : 'Aún sin ingreso'}
-                          </span>
-                        </p>
-                      ))
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">Estado Familiar</p>
+                    {padreData.hijosResumen.map((h) => (
+                      <p key={h.id} className="text-xs text-white font-semibold">
+                        • {h.nombreCompleto.split(' ')[0]}:{' '}
+                        <span className="text-sky-300">
+                          {h.hoyReg
+                            ? `Ingresó ${h.hoyReg.horaEntrada?.slice(0, 5)}`
+                            : diaSemanaActual >= 6
+                            ? 'Fin de semana'
+                            : 'Aún sin ingreso'}
+                        </span>
+                      </p>
+                    ))}
+                    {padreData.cuotaActual && (
+                      <p className="text-xs font-bold pt-1 border-t border-white/15">
+                        Pensión Nov:{' '}
+                        <span
+                          className={
+                            padreData.cuotaActual.estado === 'CANCELADO'
+                              ? 'text-emerald-300'
+                              : 'text-amber-300'
+                          }
+                        >
+                          {padreData.cuotaActual.estado === 'CANCELADO'
+                            ? 'Cancelada'
+                            : `Pendiente (S/ ${Number(padreData.cuotaActual.monto).toFixed(2)})`}
+                        </span>
+                      </p>
                     )}
                   </div>
                 )}
@@ -467,7 +870,6 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Grilla de Botones Grandes Codificados por Color Pastel */}
         <div>
           <h2 className="text-base font-bold text-slate-800 mb-3 px-1">Acceso Rápido</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -507,10 +909,16 @@ export default function Dashboard() {
   // =========================================================================
   // MODO 2: VISTA DETALLADA (BENTO GRID MODERN SAAS CON MÉTRICAS REALES)
   // =========================================================================
+  const gradoVisorActual = gradosOrdenados[indiceGradoHorario] || null
+  const seccionVisorActual = seccionesCatalogo.find(
+    (s) => Number(s.id) === Number(seccionHorarioId)
+  )
+  const celdasOcupadasVisor = new Set()
+
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      {/* Cabecera */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {/* Cabecera + Selector de Mes (Admin) */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
             {isAdmin
@@ -526,13 +934,52 @@ export default function Dashboard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Selector de Mes con Flechas (Marzo a Diciembre 2026) para Admin */}
+          {isAdmin && (
+            <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setMesSeleccionado((m) => Math.max(3, m - 1))}
+                disabled={mesSeleccionado <= 3}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                title="Mes anterior"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <select
+                value={mesSeleccionado}
+                onChange={(e) => setMesSeleccionado(Number(e.target.value))}
+                className="bg-transparent text-xs font-extrabold text-slate-800 px-2 py-1 focus:outline-none cursor-pointer"
+                aria-label="Seleccionar mes del dashboard"
+              >
+                {MESES_ESCOLARES.map((m) => (
+                  <option key={m.num} value={m.num}>
+                    {m.nombre} 2026
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setMesSeleccionado((m) => Math.min(12, m + 1))}
+                disabled={mesSeleccionado >= 12}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                title="Mes siguiente"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <Link
             to="/asistencia"
             className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-2xs transition-colors"
           >
             Ver Asistencia
           </Link>
+
           {(isProfesor || isTrabajador) && (
             <Link
               to="/mis-boletas"
@@ -541,12 +988,22 @@ export default function Dashboard() {
               Mis Boletas
             </Link>
           )}
+
           {isAdmin && (
             <Link
-              to="/boletas"
+              to="/pensiones"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white shadow-xs transition-colors"
+            >
+              Control de Pensiones
+            </Link>
+          )}
+
+          {isPadre && (
+            <Link
+              to="/mis-pensiones"
               className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs font-bold text-white shadow-xs transition-colors"
             >
-              Gestionar Boletas
+              Mis Pensiones
             </Link>
           )}
         </div>
@@ -587,7 +1044,7 @@ export default function Dashboard() {
                 <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase text-slate-400">Personal Activo</span>
-                    <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                    <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
                       <Briefcase className="w-5 h-5" />
                     </div>
                   </div>
@@ -601,144 +1058,199 @@ export default function Dashboard() {
                   </p>
                 </div>
 
+                <Link
+                  to="/pensiones"
+                  className="bg-white rounded-2xl p-5 border border-slate-200 hover:border-emerald-300 shadow-2xs transition-colors block"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase text-slate-400">
+                      Pensiones ({MESES_ES[mesSeleccionado - 1]})
+                    </span>
+                    <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                      <Wallet className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <p className="text-2xl font-extrabold font-mono text-emerald-700 mt-3">
+                    S/ {(metricasPeriodoAdmin?.recaudadoMes || 0).toFixed(2)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {metricasPeriodoAdmin?.pensionesCanceladasCount || 0} de{' '}
+                    {metricasPeriodoAdmin?.totalFamiliasPensiones || 0} familias al día
+                  </p>
+                </Link>
+
                 <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase text-slate-400">
-                      Boletas ({MESES_ES[mesActualNum - 1]})
+                      Boletas ({MESES_ES[mesSeleccionado - 1]})
                     </span>
                     <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
                       <FileText className="w-5 h-5" />
                     </div>
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-3">
-                    {adminData.boletasPublicadas} / {adminData.totalPersonalBoletas}
+                    {metricasPeriodoAdmin?.boletasPublicadas || 0} /{' '}
+                    {metricasPeriodoAdmin?.totalPersonalBoletas || 0}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    {adminData.boletasPendientes.length} pendientes de subir
+                    {metricasPeriodoAdmin?.boletasPendientes?.length || 0} pendientes de subir
                   </p>
-                </div>
-
-                <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase text-slate-400">Cobertura Boletas</span>
-                    <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-                      <CheckCircle2 className="w-5 h-5" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-slate-900 mt-3">
-                    {adminData.totalPersonalBoletas > 0
-                      ? Math.round((adminData.boletasPublicadas / adminData.totalPersonalBoletas) * 100)
-                      : 0}
-                    %
-                  </p>
-                  <div className="w-full bg-slate-100 h-2 rounded-full mt-2 overflow-hidden">
-                    <div
-                      className="bg-purple-600 h-full rounded-full transition-all"
-                      style={{
-                        width: `${
-                          adminData.totalPersonalBoletas > 0
-                            ? (adminData.boletasPublicadas / adminData.totalPersonalBoletas) * 100
-                            : 0
-                        }%`
-                      }}
-                    />
-                  </div>
                 </div>
               </div>
 
-              {/* Fila 2: Panel de Control Rápido de Módulos (Estilo Bento) */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
-                <h2 className="text-sm font-bold text-slate-800 mb-3">Panel de Control de Módulos</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {[
-                    { label: 'Asistencia', sub: 'Control diario', path: '/asistencia', icon: Clock, color: 'bg-blue-50 text-blue-600' },
-                    { label: 'Estudiantes', sub: 'Matrículas', path: '/estudiantes', icon: GraduationCap, color: 'bg-amber-50 text-amber-600' },
-                    { label: 'Usuarios', sub: 'Roles y cuentas', path: '/usuarios', icon: Users, color: 'bg-purple-50 text-purple-600' },
-                    { label: 'Carga Acad.', sub: 'Asignaciones', path: '/carga-academica', icon: UserCheck, color: 'bg-emerald-50 text-emerald-600' },
-                    { label: 'Horarios', sub: 'Aulas y bloques', path: '/horarios', icon: Calendar, color: 'bg-sky-50 text-sky-600' },
-                    { label: 'Boletas', sub: 'Planilla PDF', path: '/boletas', icon: FileText, color: 'bg-rose-50 text-rose-600' }
-                  ].map((mod) => {
-                    const Icon = mod.icon
-                    return (
-                      <Link
-                        key={mod.path}
-                        to={mod.path}
-                        className="p-3.5 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-slate-50 transition-all flex flex-col justify-between gap-2"
-                      >
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${mod.color}`}>
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">{mod.label}</p>
-                          <p className="text-[11px] text-slate-500">{mod.sub}</p>
-                        </div>
-                      </Link>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Fila 3: Asistencia por Grado + Alertas Operativas */}
+              {/* Fila 2: Dos Gráficos Circulares (Chart.js) + Alertas Operativas */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
-                  <div className="flex items-center justify-between mb-4">
+                {/* Gráfico 1: Asistencia Mensual (Puntuales, Tardanzas, Faltas) */}
+                <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between mb-3">
                     <div>
-                      <h2 className="text-sm font-bold text-slate-800">Asistencia por Grado (Hoy)</h2>
-                      <p className="text-xs text-slate-500">Distribución de ingresos por salón matriculado</p>
+                      <h2 className="text-sm font-bold text-slate-800">
+                        Asistencia ({MESES_ES[mesSeleccionado - 1]})
+                      </h2>
+                      <p className="text-xs text-slate-500">Distribución mensual de alumnos</p>
                     </div>
-                    <Link to="/asistencia" className="text-xs font-bold text-blue-600 hover:underline">
-                      Ver detalle
-                    </Link>
+                    <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                      <PieChart className="w-4 h-4" />
+                    </div>
                   </div>
 
-                  {adminData.resumenGrados.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-8 text-center">No hay grados con alumnos registrados.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {adminData.resumenGrados.map((g) => {
-                        const pct = g.total > 0 ? Math.round((g.presentes / g.total) * 100) : 0
-                        return (
-                          <div key={g.grado} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-bold text-slate-700">{g.grado}</span>
-                              <span className="text-slate-500 font-medium">
-                                {adminData.estadoEspecialEst
-                                  ? `${g.total} matriculados`
-                                  : `${g.presentes}/${g.total} (${pct}%)`}
-                              </span>
-                            </div>
-                            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-blue-600 rounded-full transition-all"
-                                style={{ width: `${adminData.estadoEspecialEst ? 100 : pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        )
-                      })}
+                  <div className="relative h-44 my-2 flex items-center justify-center">
+                    {loadingPeriodo ? (
+                      <span className="text-xs text-slate-400">Calculando...</span>
+                    ) : (
+                      <>
+                        <Doughnut data={chartAsistencia.data} options={doughnutOptions} />
+                        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                          <span className="text-2xl font-extrabold text-slate-900">
+                            {chartAsistencia.pctPuntualidad}%
+                          </span>
+                          <span className="text-[10px] font-bold uppercase text-slate-400">
+                            Puntualidad
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-center text-xs">
+                    <div className="p-2 rounded-xl bg-emerald-50/70">
+                      <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1" />
+                      <span className="text-slate-600 font-medium">Asist.</span>
+                      <p className="font-extrabold text-emerald-700 mt-0.5">
+                        {chartAsistencia.total > 0
+                          ? `${Math.round((chartAsistencia.puntuales / chartAsistencia.total) * 100)}%`
+                          : '0%'}
+                      </p>
                     </div>
-                  )}
+                    <div className="p-2 rounded-xl bg-amber-50/70">
+                      <span className="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1" />
+                      <span className="text-slate-600 font-medium">Tard.</span>
+                      <p className="font-extrabold text-amber-700 mt-0.5">
+                        {chartAsistencia.total > 0
+                          ? `${Math.round((chartAsistencia.tardanzas / chartAsistencia.total) * 100)}%`
+                          : '0%'}
+                      </p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-rose-50/70">
+                      <span className="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1" />
+                      <span className="text-slate-600 font-medium">Faltas</span>
+                      <p className="font-extrabold text-rose-700 mt-0.5">
+                        {chartAsistencia.total > 0
+                          ? `${Math.round((chartAsistencia.faltas / chartAsistencia.total) * 100)}%`
+                          : '0%'}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Alertas Operativas */}
+                {/* Gráfico 2: Estado de Pensiones del Mes (Canceladas vs Pendientes) */}
+                <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between mb-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-800">
+                        Pensiones ({MESES_ES[mesSeleccionado - 1]})
+                      </h2>
+                      <p className="text-xs text-slate-500">Cuotas familiares canceladas vs. pendientes</p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                      <CreditCard className="w-4 h-4" />
+                    </div>
+                  </div>
+
+                  <div className="relative h-44 my-2 flex items-center justify-center">
+                    <Doughnut data={chartPensiones.data} options={doughnutOptions} />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                      <span className="text-2xl font-extrabold text-slate-900">
+                        {chartPensiones.pctPagado}%
+                      </span>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">
+                        Cobrado
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-center text-xs">
+                    <div className="p-2 rounded-xl bg-emerald-50/70">
+                      <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1" />
+                      <span className="text-slate-600 font-medium">Pagadas ({chartPensiones.canceladas})</span>
+                      <p className="font-extrabold text-emerald-700 mt-0.5">
+                        {chartPensiones.pctPagado}%
+                      </p>
+                    </div>
+                    <div className="p-2 rounded-xl bg-amber-50/70">
+                      <span className="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1" />
+                      <span className="text-slate-600 font-medium">Pendientes ({chartPensiones.pendientes})</span>
+                      <p className="font-extrabold text-amber-700 mt-0.5">
+                        {chartPensiones.total > 0 ? 100 - chartPensiones.pctPagado : 0}%
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Columna 3: Alertas y Pendientes del Periodo */}
                 <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs space-y-4">
-                  <h2 className="text-sm font-bold text-slate-800">Alertas y Pendientes</h2>
+                  <h2 className="text-sm font-bold text-slate-800">
+                    Alertas ({MESES_ES[mesSeleccionado - 1]})
+                  </h2>
 
                   <div className="space-y-3">
+                    <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                          <CreditCard className="w-4 h-4 text-emerald-600" />
+                          Pensiones por cobrar
+                        </span>
+                        <span className="text-xs font-extrabold font-mono text-emerald-800">
+                          {metricasPeriodoAdmin?.pensionesPendientesCount || 0} pend.
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-900/80">
+                        {(metricasPeriodoAdmin?.pensionesPendientesCount || 0) === 0
+                          ? `Todas las familias cancelaron ${MESES_ES[mesSeleccionado - 1]}.`
+                          : `${metricasPeriodoAdmin?.pensionesPendientesCount} familias con cuota pendiente en ${MESES_ES[mesSeleccionado - 1].toLowerCase()}.`}
+                      </p>
+                      <Link
+                        to="/pensiones"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline pt-1"
+                      >
+                        Ver control de pagos <ChevronRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
                           <AlertTriangle className="w-4 h-4 text-amber-600" />
-                          Boletas pendientes ({MESES_ES[mesActualNum - 1]})
+                          Boletas pendientes
                         </span>
                         <span className="text-xs font-extrabold text-amber-800">
-                          {adminData.boletasPendientes.length}
+                          {metricasPeriodoAdmin?.boletasPendientes?.length || 0}
                         </span>
                       </div>
                       <p className="text-[11px] text-amber-800/80">
-                        {adminData.boletasPendientes.length === 0
-                          ? 'Todo el personal activo ya tiene su boleta publicada.'
-                          : `Faltan subir boletas de ${adminData.boletasPendientes.length} trabajadores.`}
+                        {(metricasPeriodoAdmin?.boletasPendientes?.length || 0) === 0
+                          ? 'Todo el personal activo tiene su boleta publicada.'
+                          : `Faltan subir boletas de ${metricasPeriodoAdmin?.boletasPendientes?.length} trabajadores.`}
                       </p>
                       <Link
                         to="/boletas"
@@ -772,6 +1284,297 @@ export default function Dashboard() {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* Fila 3: Visor General de Horarios (Estilo Cuadrícula Semanal de MiHorarioPage) */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                {/* Cabecera de controles: Grado + Sección + Editar */}
+                <div className="p-4 sm:p-5 bg-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Calendar className="h-5 w-5 text-blue-600" />
+                      <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                        Horario Semanal — {gradoVisorActual?.nombre || 'Grado'}
+                        {seccionVisorActual ? ` (Sección ${seccionVisorActual.letra})` : ''}
+                      </h2>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Consulta la programación semanal de clases y recreos desde 3 años hasta 6to de Primaria
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Selector de Sección (A, B, etc.) */}
+                    {seccionesCatalogo.length > 0 && (
+                      <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                        {seccionesCatalogo.map((sec) => (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() => setSeccionHorarioId(sec.id)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                              Number(seccionHorarioId) === Number(sec.id)
+                                ? 'bg-white text-blue-700 shadow-2xs'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            Sección {sec.letra}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Flechas Izquierda / Derecha para cambiar de Grado */}
+                    {gradosOrdenados.length > 0 && (
+                      <div className="inline-flex items-center bg-blue-50 border border-blue-200 rounded-xl p-1">
+                        <button
+                          type="button"
+                          onClick={() => setIndiceGradoHorario((i) => Math.max(0, i - 1))}
+                          disabled={indiceGradoHorario <= 0}
+                          className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-100 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                          title="Grado anterior"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+
+                        <select
+                          value={indiceGradoHorario}
+                          onChange={(e) => setIndiceGradoHorario(Number(e.target.value))}
+                          className="bg-transparent text-xs font-extrabold text-blue-900 px-2.5 py-1 focus:outline-none cursor-pointer"
+                          aria-label="Seleccionar grado para ver horario"
+                        >
+                          {gradosOrdenados.map((g, idx) => (
+                            <option key={g.id} value={idx}>
+                              {g.nombre}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setIndiceGradoHorario((i) => Math.min(gradosOrdenados.length - 1, i + 1))
+                          }
+                          disabled={indiceGradoHorario >= gradosOrdenados.length - 1}
+                          className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-100 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                          title="Siguiente grado"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    <Link
+                      to="/horarios"
+                      className="text-xs font-bold text-blue-600 hover:underline ml-1"
+                    >
+                      Editar horarios
+                    </Link>
+                  </div>
+                </div>
+
+                {/* Barra de leyenda de colores por curso */}
+                {cursosUnicosVisor.length > 0 && (
+                  <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Cursos del aula:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {cursosUnicosVisor.map((curso) => {
+                        const color = getColorCurso(curso.id, curso.nombre)
+                        return (
+                          <span
+                            key={curso.id}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${color.card}`}
+                          >
+                            <span className={`w-2 h-2 rounded-full ${color.badge}`} />
+                            {curso.nombre}
+                          </span>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Tabla Horaria Semanal (con eje de horas, bloques dobles y recreo) */}
+                {loadingHorarioVisor ? (
+                  <div className="p-12 text-center text-xs font-medium text-slate-400">
+                    Cargando horario semanal de {gradoVisorActual?.nombre || 'salón'}...
+                  </div>
+                ) : filasHorariasVisor.length === 0 ? (
+                  <div className="p-14 text-center text-slate-400">
+                    <Clock className="h-9 w-9 mx-auto text-slate-300 mb-2" />
+                    <p className="text-sm font-bold text-slate-600">
+                      Aún no hay clases programadas para {gradoVisorActual?.nombre}
+                      {seccionVisorActual ? ` (Sección ${seccionVisorActual.letra})` : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-205 border-collapse">
+                      <thead>
+                        <tr className="bg-white border-b border-slate-200">
+                          <th className="w-28 p-3 text-center text-[11px] font-extrabold text-slate-500 uppercase tracking-wider border-r border-slate-200 bg-slate-50/70">
+                            Hora
+                          </th>
+                          {DIAS_SEMANA_HORARIO.map((dia) => {
+                            const esHoy = hoyDiaSemana === dia.id
+                            return (
+                              <th
+                                key={dia.id}
+                                className="p-3 text-center border-r last:border-r-0 border-slate-100"
+                              >
+                                <span
+                                  className={`inline-block px-3.5 py-1 rounded-lg text-xs font-bold tracking-wide ${
+                                    esHoy ? 'bg-indigo-100 text-indigo-700' : 'text-slate-700'
+                                  }`}
+                                >
+                                  {dia.nombre}
+                                </span>
+                              </th>
+                            )
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filasHorariasVisor.map((fila, rowIdx) => {
+                          if (fila.tipo === 'RECREO') {
+                            return (
+                              <tr key={fila.key} className="bg-amber-50/70 border-y border-amber-200/70">
+                                <td className="p-2.5 text-center border-r border-amber-200/70 bg-amber-100/50">
+                                  <span className="block text-[11px] font-extrabold text-amber-900">
+                                    {fila.inicio}
+                                  </span>
+                                  <span className="block text-[10px] font-semibold text-amber-700">
+                                    {fila.fin}
+                                  </span>
+                                </td>
+                                <td colSpan={5} className="p-2.5 text-center">
+                                  <div className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-800 tracking-wide">
+                                    <Coffee className="h-4 w-4 text-amber-600" />
+                                    <span>RECREO / LONCHERA</span>
+                                    <span className="text-[11px] font-semibold text-amber-700">
+                                      ({fila.inicio} – {fila.fin} • {fila.minutos} min)
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            )
+                          }
+
+                          return (
+                            <tr key={fila.key} className="h-24">
+                              {/* Eje izquierdo de hora */}
+                              <td className="p-3 text-center border-r border-slate-200 bg-slate-50/60 align-middle">
+                                <span className="block text-xs font-extrabold text-slate-800">
+                                  {fila.inicio}
+                                </span>
+                                <span className="block text-[10px] font-bold text-slate-400 my-0.5">
+                                  a
+                                </span>
+                                <span className="block text-xs font-bold text-slate-600">
+                                  {fila.fin}
+                                </span>
+                              </td>
+
+                              {/* Celdas de Lunes a Viernes */}
+                              {DIAS_SEMANA_HORARIO.map((dia) => {
+                                const cellKey = `${dia.id}-${rowIdx}`
+                                if (celdasOcupadasVisor.has(cellKey)) {
+                                  return null
+                                }
+
+                                const claseQueInicia = bloquesHorarioVisor.find((c) => {
+                                  if (Number(c.dia_semana) !== dia.id) return false
+                                  const cIni = (c.hora_inicio || '').slice(0, 5)
+                                  const cFin = (c.hora_fin || '').slice(0, 5)
+                                  return cIni <= fila.inicio && cFin >= fila.fin
+                                })
+
+                                if (!claseQueInicia) {
+                                  return (
+                                    <td
+                                      key={dia.id}
+                                      className="p-2.5 border-r last:border-r-0 border-slate-100 bg-slate-50/20 min-w-40 align-stretch"
+                                    >
+                                      <div className="h-full min-h-20.5 rounded-xl border border-dashed border-slate-200/80 flex items-center justify-center">
+                                        <span className="text-[11px] font-medium text-slate-300">
+                                          Libre
+                                        </span>
+                                      </div>
+                                    </td>
+                                  )
+                                }
+
+                                const cFin = (claseQueInicia.hora_fin || '').slice(0, 5)
+                                let spanCount = 1
+                                for (
+                                  let nextIdx = rowIdx + 1;
+                                  nextIdx < filasHorariasVisor.length;
+                                  nextIdx++
+                                ) {
+                                  const nextFila = filasHorariasVisor[nextIdx]
+                                  if (nextFila.tipo !== 'CLASE') break
+                                  if (nextFila.fin <= cFin) {
+                                    spanCount++
+                                    celdasOcupadasVisor.add(`${dia.id}-${nextIdx}`)
+                                  } else {
+                                    break
+                                  }
+                                }
+
+                                const pms = claseQueInicia.profesor_materia_seccion
+                                const materiaNombre = pms?.materias?.nombre || 'Curso'
+                                const materiaId = pms?.materias?.id || pms?.materia_id
+                                const color = getColorCurso(materiaId, materiaNombre)
+
+                                const docente = pms?.trabajadores?.usuarios
+                                const profNombre = docente
+                                  ? `Prof. ${docente.nombre} ${docente.apellido}`
+                                  : ''
+
+                                return (
+                                  <td
+                                    key={dia.id}
+                                    rowSpan={spanCount}
+                                    className="p-2 border-r last:border-r-0 border-slate-100 bg-slate-50/20 min-w-38.75 align-top"
+                                  >
+                                    <div
+                                      style={{
+                                        minHeight:
+                                          spanCount > 1 ? `${spanCount * 96 - 16}px` : '82px'
+                                      }}
+                                      className={`group relative rounded-xl border p-3 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between ${color.card}`}
+                                    >
+                                      <div className="space-y-1">
+                                        <h3 className="text-xs font-extrabold leading-snug">
+                                          {materiaNombre}
+                                        </h3>
+                                        <div
+                                          className={`flex items-center gap-1.5 text-[11px] font-semibold ${color.sub}`}
+                                        >
+                                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                                          <span>
+                                            {claseQueInicia.hora_inicio.slice(0, 5)} -{' '}
+                                            {claseQueInicia.hora_fin.slice(0, 5)}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      <div className="pt-2 border-t border-black/5 text-[11px] font-bold leading-tight opacity-85">
+                                        {profNombre || 'Docente asignado'}
+                                      </div>
+                                    </div>
+                                  </td>
+                                )
+                              })}
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -829,7 +1632,6 @@ export default function Dashboard() {
               </div>
 
               <div className={`grid grid-cols-1 ${isProfesor ? 'lg:grid-cols-2' : ''} gap-6`}>
-                {/* Agenda de clases hoy (solo Profesor) */}
                 {isProfesor && (
                   <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
                     <div className="flex items-center justify-between mb-4">
@@ -869,7 +1671,6 @@ export default function Dashboard() {
                   </div>
                 )}
 
-                {/* Últimas 5 marcaciones */}
                 <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="text-sm font-bold text-slate-800">Últimas Marcaciones</h2>
@@ -912,6 +1713,65 @@ export default function Dashboard() {
           {/* ================= DASHBOARD PADRE DE FAMILIA ================= */}
           {isPadre && padreData && (
             <div className="space-y-6">
+              {padreData.cuotaActual && (
+                <div
+                  className={`rounded-2xl p-5 border shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    padreData.cuotaActual.estado === 'CANCELADO'
+                      ? 'bg-emerald-50/70 border-emerald-200'
+                      : 'bg-amber-50/80 border-amber-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-3.5">
+                    <div
+                      className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                        padreData.cuotaActual.estado === 'CANCELADO'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-amber-500 text-white'
+                      }`}
+                    >
+                      <CreditCard className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-sm font-extrabold text-slate-900">
+                          Pensión {MESES_ES[MES_ACTUAL_DEFECTO - 1]} 2026
+                        </h2>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            padreData.cuotaActual.estado === 'CANCELADO'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-200/80 text-amber-900'
+                          }`}
+                        >
+                          {padreData.cuotaActual.estado === 'CANCELADO'
+                            ? 'Cancelado'
+                            : 'Pendiente de Pago'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Cuenta familiar ({padreData.cuotaActual.detalle_hijos}) • Monto:{' '}
+                        <strong className="font-mono text-slate-900">
+                          S/ {Number(padreData.cuotaActual.monto).toFixed(2)}
+                        </strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <Link
+                    to="/mis-pensiones"
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-colors shrink-0 text-center ${
+                      padreData.cuotaActual.estado === 'CANCELADO'
+                        ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                    }`}
+                  >
+                    {padreData.cuotaActual.estado === 'CANCELADO'
+                      ? 'Ver Cronograma de Pagos'
+                      : 'Ir a Pagar Pensión'}
+                  </Link>
+                </div>
+              )}
+
               {padreData.hijosResumen.length === 0 ? (
                 <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center text-sm text-slate-500">
                   No se encontraron estudiantes vinculados a tu cuenta de apoderado.
