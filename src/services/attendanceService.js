@@ -34,6 +34,39 @@ const calcularEstadoEntrada = (horaLimiteStr = '08:00:00') => {
   return horaActualStr <= limiteFormatted ? 'PRESENTE' : 'TARDANZA'
 }
 
+/**
+ * Determina el estado cuando no existe marcación registrada en una fecha:
+ * - Enero y Febrero -> VACACIONES
+ * - Sábado y Domingo -> NO_LABORABLE
+ * - Fecha posterior a hoy -> PROGRAMADO
+ * - Fecha igual a hoy -> PENDIENTE
+ * - Día hábil pasado (Mar-Dic) -> FALTA
+ */
+const evaluarEstadoSinRegistro = (fechaIso) => {
+  if (!fechaIso) return 'FALTA'
+  const hoyStr = getFechaActual()
+  const [year, month, day] = fechaIso.split('-').map(Number)
+
+  if (month === 1 || month === 2) {
+    return 'VACACIONES'
+  }
+
+  const diaSemana = new Date(year, month - 1, day).getDay() // 0 = Dom, 6 = Sáb
+  if (diaSemana === 0 || diaSemana === 6) {
+    return 'NO_LABORABLE'
+  }
+
+  if (fechaIso > hoyStr) {
+    return 'PROGRAMADO'
+  }
+
+  if (fechaIso === hoyStr) {
+    return 'PENDIENTE'
+  }
+
+  return 'FALTA'
+}
+
 export const attendanceService = {
   // -------------------------------------------------------------
   // REGISTRO DESDE EL QUIOSCO POR DNI
@@ -206,7 +239,7 @@ export const attendanceService = {
   // REPORTE DE ESTUDIANTES - VISTA ADMIN
   // -------------------------------------------------------------
   async getStudentAttendanceReport(fecha = getFechaActual(), gradoId = '') {
-    let queryEstudiantes = supabase
+    const { data: listaEstudiantes, error: errEst } = await supabase
       .from('estudiantes')
       .select(`
         id, dni, nombre, apellido, codigo_estudiante,
@@ -216,10 +249,9 @@ export const attendanceService = {
         )
       `)
 
-    const { data: listaEstudiantes, error: errEst } = await queryEstudiantes
     if (errEst) throw errEst
 
-    const estudiantesFiltrados = listaEstudiantes.filter((est) => {
+    const estudiantesFiltrados = (listaEstudiantes || []).filter((est) => {
       if (!gradoId) return true
       const grad = est.matriculas?.[0]?.grado_id
       return Number(grad) === Number(gradoId)
@@ -232,7 +264,8 @@ export const attendanceService = {
 
     if (errMarc) throw errMarc
 
-    const mapMarcaciones = new Map(marcaciones.map((m) => [m.estudiante_id, m]))
+    const mapMarcaciones = new Map((marcaciones || []).map((m) => [m.estudiante_id, m]))
+    const estadoSinMarca = evaluarEstadoSinRegistro(fecha)
 
     return estudiantesFiltrados.map((est) => {
       const marc = mapMarcaciones.get(est.id)
@@ -253,7 +286,7 @@ export const attendanceService = {
       }
 
       return {
-        id: `falta-${est.id}`,
+        id: `sin-marca-${est.id}`,
         estudiante_id: est.id,
         dni: est.dni,
         nombreCompleto: `${est.apellido}, ${est.nombre}`,
@@ -261,7 +294,7 @@ export const attendanceService = {
         grado: gradoNombre,
         fecha,
         horaEntrada: '--:--:--',
-        estado: 'FALTA'
+        estado: estadoSinMarca
       }
     })
   },
@@ -273,9 +306,10 @@ export const attendanceService = {
     const { data: trabajadores, error: errTrab } = await supabase
       .from('trabajadores')
       .select(`
-        id, cargo,
+        id, cargo, estado,
         usuarios ( id, dni, nombre, apellido, rol_id, roles ( nombre ) )
       `)
+      .ilike('estado', 'activo')
 
     if (errTrab) throw errTrab
 
@@ -286,7 +320,8 @@ export const attendanceService = {
 
     if (errMarc) throw errMarc
 
-    const mapMarcaciones = new Map(marcaciones.map((m) => [m.trabajador_id, m]))
+    const mapMarcaciones = new Map((marcaciones || []).map((m) => [m.trabajador_id, m]))
+    const estadoSinMarca = evaluarEstadoSinRegistro(fecha)
 
     return (trabajadores || []).map((t) => {
       const u = t.usuarios || {}
@@ -308,7 +343,7 @@ export const attendanceService = {
       }
 
       return {
-        id: `falta-trab-${t.id}`,
+        id: `sin-marca-trab-${t.id}`,
         trabajador_id: t.id,
         dni: u.dni,
         nombreCompleto: `${u.apellido || ''}, ${u.nombre || ''}`,
@@ -316,14 +351,14 @@ export const attendanceService = {
         fecha,
         horaEntrada: '--:--:--',
         horaSalida: null,
-        estado: 'FALTA',
+        estado: estadoSinMarca,
         editadoPorAdmin: false
       }
     })
   },
 
   // -------------------------------------------------------------
-  // NUEVO: HISTORIAL MENSUAL PROPIO (DOCENTE / TRABAJADOR)
+  // HISTORIAL MENSUAL PROPIO (DOCENTE / TRABAJADOR)
   // -------------------------------------------------------------
   async getMyWorkerAttendance(usuarioId, mesStr) {
     if (!usuarioId || !mesStr) return []
@@ -365,7 +400,7 @@ export const attendanceService = {
   },
 
   // -------------------------------------------------------------
-  // NUEVO: HISTORIAL MENSUAL DE HIJOS (PADRE DE FAMILIA)
+  // HISTORIAL MENSUAL DE HIJOS (PADRE DE FAMILIA)
   // -------------------------------------------------------------
   async getChildrenAttendance(usuarioId, mesStr) {
     if (!usuarioId || !mesStr) return { hijos: [], registros: [] }

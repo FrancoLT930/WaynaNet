@@ -12,7 +12,10 @@ import {
   Edit3,
   ShieldCheck,
   Filter,
-  GraduationCap
+  GraduationCap,
+  Info,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { attendanceService } from '../../services/attendanceService'
@@ -20,12 +23,44 @@ import { configuracionService } from '../../services/configuracionService'
 
 const DIAS_CORTOS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 
+const ESTADOS_META = {
+  PRESENTE: { label: 'PRESENTE', badge: 'bg-emerald-100 text-emerald-700' },
+  PUNTUAL: { label: 'PUNTUAL', badge: 'bg-emerald-100 text-emerald-700' },
+  TARDANZA: { label: 'TARDANZA', badge: 'bg-amber-100 text-amber-700' },
+  FALTA: { label: 'FALTA', badge: 'bg-red-100 text-red-700' },
+  PENDIENTE: { label: 'PENDIENTE', badge: 'bg-sky-100 text-sky-700' },
+  NO_LABORABLE: { label: 'FIN DE SEMANA', badge: 'bg-slate-100 text-slate-600' },
+  VACACIONES: { label: 'VACACIONES', badge: 'bg-purple-100 text-purple-700' },
+  PROGRAMADO: { label: 'PROGRAMADO', badge: 'bg-slate-100 text-slate-500' }
+}
+
+const getBadgeEstado = (estado) => {
+  return ESTADOS_META[estado] || { label: estado || 'SIN ESTADO', badge: 'bg-slate-100 text-slate-600' }
+}
+
+const esMarcacionAsistida = (estado) =>
+  estado === 'PRESENTE' || estado === 'PUNTUAL' || estado === 'TARDANZA'
+
 function formatearFechaConDia(fechaIso) {
   if (!fechaIso) return ''
   const [y, m, d] = fechaIso.split('-').map(Number)
   const dateObj = new Date(y, m - 1, d)
   const diaNombre = DIAS_CORTOS[dateObj.getDay()]
   return `${diaNombre} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`
+}
+
+function moverDiaHabil(fechaIso, direccion) {
+  if (!fechaIso) return fechaIso
+  const [y, m, d] = fechaIso.split('-').map(Number)
+  const dateObj = new Date(y, m - 1, d)
+  do {
+    dateObj.setDate(dateObj.getDate() + direccion)
+  } while (dateObj.getDay() === 0 || dateObj.getDay() === 6)
+
+  const year = dateObj.getFullYear()
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const day = String(dateObj.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
 }
 
 export default function AsistenciasPage() {
@@ -36,11 +71,12 @@ export default function AsistenciasPage() {
   const isTrabajador = rol === 'PROFESOR' || rol === 'TRABAJADOR'
 
   const hoy = new Date()
+  const fechaHoyLocal = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`
   const mesActualDefault = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`
 
   // Estados ADMIN
   const [activeTab, setActiveTab] = useState('ESTUDIANTES')
-  const [fecha, setFecha] = useState(hoy.toISOString().split('T')[0])
+  const [fecha, setFecha] = useState(fechaHoyLocal)
   const [gradoId, setGradoId] = useState('')
   const [grados, setGrados] = useState([])
   const [search, setSearch] = useState('')
@@ -139,7 +175,16 @@ export default function AsistenciasPage() {
   const totalPresentes = filteredRecords.filter((r) => r.estado === 'PRESENTE' || r.estado === 'PUNTUAL').length
   const totalTardanzas = filteredRecords.filter((r) => r.estado === 'TARDANZA').length
   const totalFaltas = filteredRecords.filter((r) => r.estado === 'FALTA').length
-  const totalSalidasPendientes = filteredRecords.filter((r) => r.estado !== 'FALTA' && !r.horaSalida).length
+  const totalSalidasPendientes = filteredRecords.filter(
+    (r) => esMarcacionAsistida(r.estado) && !r.horaSalida
+  ).length
+
+  // Detectar si la fecha seleccionada en Admin es un día especial sin marcaciones
+  const estadoEspecialDia = isAdmin
+    ? filteredRecords.find((r) =>
+        ['VACACIONES', 'NO_LABORABLE', 'PROGRAMADO', 'PENDIENTE'].includes(r.estado)
+      )?.estado
+    : null
 
   const calcularHorasTrabajadas = (hEntrada, hSalida) => {
     if (!hEntrada || !hSalida || hEntrada === '--:--:--') return '--'
@@ -189,7 +234,7 @@ export default function AsistenciasPage() {
           `"${r.grado}"`,
           `"${r.fecha}"`,
           `"${r.horaEntrada}"`,
-          `"${r.estado}"`
+          `"${getBadgeEstado(r.estado).label}"`
         ])
       } else {
         headers = [
@@ -209,9 +254,9 @@ export default function AsistenciasPage() {
           `"${r.cargo}"`,
           `"${r.fecha}"`,
           `"${r.horaEntrada}"`,
-          `"${r.horaSalida || 'Pendiente'}"`,
+          `"${esMarcacionAsistida(r.estado) ? r.horaSalida || 'Pendiente' : '--'}"`,
           `"${calcularHorasTrabajadas(r.horaEntrada, r.horaSalida)}"`,
-          `"${r.estado}"`,
+          `"${getBadgeEstado(r.estado).label}"`,
           `"${r.editadoPorAdmin ? 'SÍ' : 'NO'}"`
         ])
       }
@@ -225,7 +270,7 @@ export default function AsistenciasPage() {
         `"${r.horaEntrada}"`,
         `"${r.horaSalida || 'Pendiente'}"`,
         `"${calcularHorasTrabajadas(r.horaEntrada, r.horaSalida)}"`,
-        `"${r.estado}"`,
+        `"${getBadgeEstado(r.estado).label}"`,
         `"${r.editadoPorAdmin ? 'SÍ' : 'NO'}"`
       ])
       filename = `Mi_Asistencia_${mes}.csv`
@@ -236,7 +281,7 @@ export default function AsistenciasPage() {
         `"${r.nombreCompleto}"`,
         `"${r.grado}"`,
         `"${r.horaEntrada}"`,
-        `"${r.estado}"`
+        `"${getBadgeEstado(r.estado).label}"`
       ])
       filename = `Asistencia_Hijos_${mes}.csv`
     }
@@ -363,19 +408,70 @@ export default function AsistenciasPage() {
         )}
       </div>
 
+      {/* Aviso informativo cuando la fecha elegida es vacaciones, fin de semana o día futuro */}
+      {isAdmin && estadoEspecialDia && estadoEspecialDia !== 'PENDIENTE' && (
+        <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 flex items-center gap-3 text-xs text-slate-700">
+          <Info className="h-4 w-4 text-slate-500 shrink-0" />
+          <span>
+            {estadoEspecialDia === 'VACACIONES' &&
+              'Periodo vacacional (Enero – Febrero): no se contabilizan faltas en estas fechas.'}
+            {estadoEspecialDia === 'NO_LABORABLE' &&
+              'Día no laborable (Sábado / Domingo): no se contabilizan faltas en fines de semana.'}
+            {estadoEspecialDia === 'PROGRAMADO' &&
+              'Fecha futura: aún no corresponde registrar asistencias ni faltas para este día.'}
+          </span>
+        </div>
+      )}
+
       {/* Barra de Filtros y Exportación */}
       <div className="rounded-2xl bg-white p-4 border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
           {isAdmin ? (
             <>
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium">
-                <Calendar className="h-4 w-4 text-slate-400" />
-                <input
-                  type="date"
-                  value={fecha}
-                  onChange={(e) => setFecha(e.target.value)}
-                  className="bg-transparent focus:outline-none text-slate-900 font-bold"
-                />
+              {/* Navegador rápido de fecha con salto por día hábil */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setFecha((prev) => moverDiaHabil(prev, -1))}
+                    title="Día hábil anterior"
+                    className="p-2 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-x border-slate-200 text-xs font-medium">
+                    <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="date"
+                      value={fecha}
+                      onChange={(e) => {
+                        if (e.target.value) setFecha(e.target.value)
+                      }}
+                      className="bg-transparent focus:outline-none text-slate-900 font-bold"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setFecha((prev) => moverDiaHabil(prev, 1))}
+                    title="Siguiente día hábil"
+                    className="p-2 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {fecha !== fechaHoyLocal && (
+                  <button
+                    type="button"
+                    onClick={() => setFecha(fechaHoyLocal)}
+                    title="Volver a la fecha actual"
+                    className="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Hoy
+                  </button>
+                )}
               </div>
 
               {activeTab === 'ESTUDIANTES' && (
@@ -495,18 +591,78 @@ export default function AsistenciasPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredRecords.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
-                    {isAdmin ? (
-                      <>
-                        <td className="p-3.5 font-bold text-slate-900">{r.nombreCompleto}</td>
-                        <td className="p-3.5 text-slate-600">{r.dni || 'Sin DNI'}</td>
-                        <td className="p-3.5 text-slate-600">
-                          {activeTab === 'ESTUDIANTES' ? `${r.grado} (${r.codigo})` : r.cargo}
-                        </td>
-                        <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
+                {filteredRecords.map((r) => {
+                  const badgeInfo = getBadgeEstado(r.estado)
+                  const asistio = esMarcacionAsistida(r.estado)
 
-                        {activeTab === 'TRABAJADORES' && (
+                  return (
+                    <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
+                      {isAdmin ? (
+                        <>
+                          <td className="p-3.5 font-bold text-slate-900">{r.nombreCompleto}</td>
+                          <td className="p-3.5 text-slate-600">{r.dni || 'Sin DNI'}</td>
+                          <td className="p-3.5 text-slate-600">
+                            {activeTab === 'ESTUDIANTES' ? `${r.grado} (${r.codigo})` : r.cargo}
+                          </td>
+                          <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
+
+                          {activeTab === 'TRABAJADORES' && (
+                            <td className="p-3.5 font-mono">
+                              {r.horaSalida ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-slate-700">{r.horaSalida}</span>
+                                  {r.editadoPorAdmin && (
+                                    <span
+                                      title="Hora ajustada manualmente por Administrador"
+                                      className="flex items-center gap-0.5 text-[10px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-md"
+                                    >
+                                      <ShieldCheck className="h-3 w-3" /> Admin
+                                    </span>
+                                  )}
+                                </div>
+                              ) : !asistio ? (
+                                <span className="text-slate-400">--:--:--</span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md text-[11px]">
+                                  <AlertTriangle className="h-3 w-3" /> Salida Pendiente
+                                </span>
+                              )}
+                            </td>
+                          )}
+
+                          {activeTab === 'TRABAJADORES' && (
+                            <td className="p-3.5 font-mono font-bold text-slate-600">
+                              {calcularHorasTrabajadas(r.horaEntrada, r.horaSalida)}
+                            </td>
+                          )}
+
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${badgeInfo.badge}`}
+                            >
+                              {badgeInfo.label}
+                            </span>
+                          </td>
+
+                          {activeTab === 'TRABAJADORES' && (
+                            <td className="p-3.5 text-right">
+                              {asistio && (
+                                <button
+                                  onClick={() => handleOpenDepartureModal(r)}
+                                  className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors inline-flex items-center gap-1 text-xs font-semibold"
+                                  title="Ajustar / Regularizar hora de salida"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" /> Salida
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </>
+                      ) : isTrabajador ? (
+                        <>
+                          <td className="p-3.5 font-bold text-slate-900">{formatearFechaConDia(r.fecha)}</td>
+                          <td className="p-3.5 text-slate-600">{r.cargo}</td>
+                          <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
                           <td className="p-3.5 font-mono">
                             {r.horaSalida ? (
                               <div className="flex items-center gap-1.5">
@@ -520,114 +676,41 @@ export default function AsistenciasPage() {
                                   </span>
                                 )}
                               </div>
-                            ) : r.estado === 'FALTA' ? (
-                              <span className="text-slate-400">--:--:--</span>
                             ) : (
                               <span className="inline-flex items-center gap-1 font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md text-[11px]">
                                 <AlertTriangle className="h-3 w-3" /> Salida Pendiente
                               </span>
                             )}
                           </td>
-                        )}
-
-                        {activeTab === 'TRABAJADORES' && (
                           <td className="p-3.5 font-mono font-bold text-slate-600">
                             {calcularHorasTrabajadas(r.horaEntrada, r.horaSalida)}
                           </td>
-                        )}
-
-                        <td className="p-3.5 text-center">
-                          <span
-                            className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${
-                              r.estado === 'PRESENTE' || r.estado === 'PUNTUAL'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : r.estado === 'TARDANZA'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-red-100 text-red-700'
-                            }`}
-                          >
-                            {r.estado}
-                          </span>
-                        </td>
-
-                        {activeTab === 'TRABAJADORES' && (
-                          <td className="p-3.5 text-right">
-                            {r.estado !== 'FALTA' && (
-                              <button
-                                onClick={() => handleOpenDepartureModal(r)}
-                                className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors inline-flex items-center gap-1 text-xs font-semibold"
-                                title="Ajustar / Regularizar hora de salida"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" /> Salida
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </>
-                    ) : isTrabajador ? (
-                      <>
-                        <td className="p-3.5 font-bold text-slate-900">{formatearFechaConDia(r.fecha)}</td>
-                        <td className="p-3.5 text-slate-600">{r.cargo}</td>
-                        <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
-                        <td className="p-3.5 font-mono">
-                          {r.horaSalida ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-slate-700">{r.horaSalida}</span>
-                              {r.editadoPorAdmin && (
-                                <span
-                                  title="Hora ajustada manualmente por Administrador"
-                                  className="flex items-center gap-0.5 text-[10px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-md"
-                                >
-                                  <ShieldCheck className="h-3 w-3" /> Admin
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md text-[11px]">
-                              <AlertTriangle className="h-3 w-3" /> Salida Pendiente
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${badgeInfo.badge}`}
+                            >
+                              {badgeInfo.label}
                             </span>
-                          )}
-                        </td>
-                        <td className="p-3.5 font-mono font-bold text-slate-600">
-                          {calcularHorasTrabajadas(r.horaEntrada, r.horaSalida)}
-                        </td>
-                        <td className="p-3.5 text-center">
-                          <span
-                            className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${
-                              r.estado === 'PRESENTE' || r.estado === 'PUNTUAL'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : r.estado === 'TARDANZA'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-red-100 text-red-700'
-                            }`}
-                          >
-                            {r.estado}
-                          </span>
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td className="p-3.5 font-bold text-slate-900">{formatearFechaConDia(r.fecha)}</td>
-                        <td className="p-3.5 font-semibold text-slate-800">{r.nombreCompleto}</td>
-                        <td className="p-3.5 text-slate-600">{r.grado}</td>
-                        <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
-                        <td className="p-3.5 text-center">
-                          <span
-                            className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${
-                              r.estado === 'PRESENTE' || r.estado === 'PUNTUAL'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : r.estado === 'TARDANZA'
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-red-100 text-red-700'
-                            }`}
-                          >
-                            {r.estado}
-                          </span>
-                        </td>
-                      </>
-                    )}
-                  </tr>
-                ))}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="p-3.5 font-bold text-slate-900">{formatearFechaConDia(r.fecha)}</td>
+                          <td className="p-3.5 font-semibold text-slate-800">{r.nombreCompleto}</td>
+                          <td className="p-3.5 text-slate-600">{r.grado}</td>
+                          <td className="p-3.5 font-mono font-bold text-slate-700">{r.horaEntrada}</td>
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={`inline-block px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase ${badgeInfo.badge}`}
+                            >
+                              {badgeInfo.label}
+                            </span>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

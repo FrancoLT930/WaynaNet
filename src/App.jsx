@@ -8,6 +8,10 @@ import ConfiguracionPage from './pages/configuracion/ConfiguracionPage'
 import CargaAcademicaPage from './pages/cargaAcademica/CargaAcademicaPage'
 import AdminHorariosPage from './pages/horarios/AdminHorariosPage'
 import MiHorarioPage from './pages/horarios/MiHorarioPage'
+import AdminBoletasPage from './pages/boletas/AdminBoletasPage'
+import MisBoletasPage from './pages/boletas/MisBoletasPage'
+import GestionPensiones from './pages/pensiones/GestionPensiones'
+import MisPensiones from './pages/pensiones/MisPensiones'
 
 // Layouts
 import MainLayout from './layouts/MainLayout'
@@ -66,6 +70,38 @@ export default function App() {
               element={
                 <ProtectedRoute allowedRoles={['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE']}>
                   <AsistenciasPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pensiones"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <GestionPensiones />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/mis-pensiones"
+              element={
+                <ProtectedRoute allowedRoles={['PADRE']}>
+                  <MisPensiones />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/boletas"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <AdminBoletasPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/mis-boletas"
+              element={
+                <ProtectedRoute allowedRoles={['PROFESOR', 'TRABAJADOR']}>
+                  <MisBoletasPage />
                 </ProtectedRoute>
               }
             />

@@ -6,7 +6,9 @@ import {
   UserCheck,
   BookOpen,
   Settings,
-  Calendar
+  Calendar,
+  FileText,
+  CreditCard
 } from 'lucide-react'
 
 export const navigationConfig = [
@@ -17,10 +19,10 @@ export const navigationConfig = [
     roles: ['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE'],
   },
   {
-    title: 'Gestión de Usuarios',
-    path: '/usuarios',
-    icon: Users,
-    roles: ['ADMIN'],
+    title: 'Asistencia',
+    path: '/asistencia',
+    icon: Clock,
+    roles: ['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE'],
   },
   {
     title: 'Estudiantes',
@@ -29,10 +31,10 @@ export const navigationConfig = [
     roles: ['ADMIN'],
   },
   {
-    title: 'Asistencia',
-    path: '/asistencia',
-    icon: Clock,
-    roles: ['ADMIN', 'PROFESOR', 'TRABAJADOR', 'PADRE'],
+    title: 'Gestión de Usuarios',
+    path: '/usuarios',
+    icon: Users,
+    roles: ['ADMIN'],
   },
   {
     title: 'Carga Académica',
@@ -57,6 +59,30 @@ export const navigationConfig = [
     path: '/notas',
     icon: BookOpen,
     roles: ['ADMIN', 'PROFESOR', 'PADRE'],
+  },
+  {
+    title: 'Pensiones',
+    path: '/pensiones',
+    icon: CreditCard,
+    roles: ['ADMIN'],
+  },
+  {
+    title: 'Mis Pensiones',
+    path: '/mis-pensiones',
+    icon: CreditCard,
+    roles: ['PADRE'],
+  },
+  {
+    title: 'Boletas de Pago',
+    path: '/boletas',
+    icon: FileText,
+    roles: ['ADMIN'],
+  },
+  {
+    title: 'Mis Boletas',
+    path: '/mis-boletas',
+    icon: FileText,
+    roles: ['PROFESOR', 'TRABAJADOR'],
   },
   {
     title: 'Configuración',

@@ -359,7 +359,7 @@ export default function CargaAcademicaPage() {
             />
           </div>
 
-          <div className="space-y-1.5 max-h-[500px] overflow-y-auto pr-1">
+          <div className="space-y-1.5 max-h-125 overflow-y-auto pr-1">
             {docentesFiltrados.length === 0 ? (
               <p className="text-xs text-slate-400 p-3 text-center">No se encontraron docentes.</p>
             ) : (

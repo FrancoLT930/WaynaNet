@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabaseClient'
 
+const normalizarHora = (h) => (h || '').slice(0, 5)
+
 export const horariosService = {
   /**
    * 1. Trae los cursos asignados a un salón específico desde Carga Académica
@@ -68,6 +70,9 @@ export const horariosService = {
    * 3. Registra una nueva clase verificando previamente que no existan choques
    */
   async agregarClase({ asignacion_id, dia_semana, hora_inicio, hora_fin, grado_id, seccion_id, trabajador_id }) {
+    const inicioNorm = normalizarHora(hora_inicio)
+    const finNorm = normalizarHora(hora_fin)
+
     const { data: choquesSalon } = await supabase
       .from('horarios_clase')
       .select('hora_inicio, hora_fin, profesor_materia_seccion!inner(grado_id, seccion_id, materias(nombre))')
@@ -77,8 +82,10 @@ export const horariosService = {
 
     if (choquesSalon) {
       for (const clase of choquesSalon) {
-        if (hora_inicio < clase.hora_fin && hora_fin > clase.hora_inicio) {
-          throw new Error(`Cruce de horario en el salón: Ya existe una clase de ${clase.profesor_materia_seccion.materias.nombre} de ${clase.hora_inicio.slice(0,5)} a ${clase.hora_fin.slice(0,5)}.`)
+        const cIni = normalizarHora(clase.hora_inicio)
+        const cFin = normalizarHora(clase.hora_fin)
+        if (inicioNorm < cFin && finNorm > cIni) {
+          throw new Error(`Cruce de horario en el salón: Ya existe una clase de ${clase.profesor_materia_seccion.materias.nombre} de ${cIni} a ${cFin}.`)
         }
       }
     }
@@ -91,8 +98,10 @@ export const horariosService = {
 
     if (choquesProfesor) {
       for (const clase of choquesProfesor) {
-        if (hora_inicio < clase.hora_fin && hora_fin > clase.hora_inicio) {
-          throw new Error(`Cruce de profesor: El docente ya dicta clases en ${clase.profesor_materia_seccion.grados.nombre} - ${clase.profesor_materia_seccion.secciones.letra} de ${clase.hora_inicio.slice(0,5)} a ${clase.hora_fin.slice(0,5)}.`)
+        const cIni = normalizarHora(clase.hora_inicio)
+        const cFin = normalizarHora(clase.hora_fin)
+        if (inicioNorm < cFin && finNorm > cIni) {
+          throw new Error(`Cruce de profesor: El docente ya dicta clases en ${clase.profesor_materia_seccion.grados.nombre} - ${clase.profesor_materia_seccion.secciones.letra} de ${cIni} a ${cFin}.`)
         }
       }
     }
@@ -100,8 +109,8 @@ export const horariosService = {
     const payload = {
       asignacion_id: Number(asignacion_id),
       dia_semana: Number(dia_semana),
-      hora_inicio,
-      hora_fin,
+      hora_inicio: inicioNorm,
+      hora_fin: finNorm,
       aula_id: null
     }
 
@@ -133,7 +142,7 @@ export const horariosService = {
   },
 
   /**
-   * 5. NUEVO: Trae el horario semanal de un DOCENTE a partir de su usuario_id
+   * 5. Trae el horario semanal de un DOCENTE a partir de su usuario_id
    */
   async getHorarioPorUsuarioDocente(usuarioId) {
     if (!usuarioId) return []
@@ -172,7 +181,7 @@ export const horariosService = {
   },
 
   /**
-   * 6. NUEVO: Trae los hijos vinculados a un PADRE (usuario_id) junto con su salón y horario
+   * 6. Trae los hijos vinculados a un PADRE (usuario_id) junto con su salón y horario
    */
   async getHijosYHorariosPorApoderado(usuarioId) {
     if (!usuarioId) return []

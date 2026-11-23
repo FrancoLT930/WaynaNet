@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { Calendar, Clock, AlertCircle, GraduationCap, BookOpen } from 'lucide-react'
+import { useState, useEffect, useMemo } from 'react'
+import { Calendar, Clock, AlertCircle, GraduationCap, BookOpen, Coffee } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { horariosService } from '../../services/horariosService'
 
@@ -28,6 +28,55 @@ function getColorCurso(materiaId, materiaNombre = '') {
   return PALETA_CURSOS[Math.abs(clave) % PALETA_CURSOS.length]
 }
 
+const horaAMinutos = (hhmm) => {
+  const [h, m] = (hhmm || '00:00').slice(0, 5).split(':').map(Number)
+  return h * 60 + m
+}
+
+function construirGrillaAtomica(bloques) {
+  if (!bloques || bloques.length === 0) return []
+
+  const puntosSet = new Set()
+  for (const b of bloques) {
+    puntosSet.add((b.hora_inicio || '').slice(0, 5))
+    puntosSet.add((b.hora_fin || '').slice(0, 5))
+  }
+
+  const puntos = Array.from(puntosSet).sort((a, b) => a.localeCompare(b))
+  const filas = []
+
+  for (let i = 0; i < puntos.length - 1; i++) {
+    const ini = puntos[i]
+    const fin = puntos[i + 1]
+    const duracionMin = horaAMinutos(fin) - horaAMinutos(ini)
+
+    const hayClaseEnIntervalo = bloques.some((b) => {
+      const bIni = (b.hora_inicio || '').slice(0, 5)
+      const bFin = (b.hora_fin || '').slice(0, 5)
+      return bIni < fin && bFin > ini
+    })
+
+    if (hayClaseEnIntervalo) {
+      filas.push({
+        tipo: 'CLASE',
+        key: `${ini}-${fin}`,
+        inicio: ini,
+        fin
+      })
+    } else if (duracionMin >= 15) {
+      filas.push({
+        tipo: 'RECREO',
+        key: `recreo-${ini}-${fin}`,
+        inicio: ini,
+        fin,
+        minutos: duracionMin
+      })
+    }
+  }
+
+  return filas
+}
+
 export default function MiHorarioPage() {
   const { profile } = useAuth()
   const rol = (profile?.roles?.nombre || '').toUpperCase()
@@ -42,7 +91,7 @@ export default function MiHorarioPage() {
   const [hijosData, setHijosData] = useState([])
   const [hijoActivoIndex, setHijoActivoIndex] = useState(0)
 
-  const hoyDiaSemana = new Date().getDay() // 1 = Lunes ... 5 = Viernes
+  const hoyDiaSemana = new Date().getDay()
 
   useEffect(() => {
     if (!profile?.id) return
@@ -69,14 +118,15 @@ export default function MiHorarioPage() {
     }
   }
 
+  const hijoSeleccionado = rol === 'PADRE' ? hijosData[hijoActivoIndex] : null
+  const bloquesActivos = rol === 'PROFESOR' ? horarioDocente : (hijoSeleccionado?.horario || [])
+
+  const filasHorarias = useMemo(() => construirGrillaAtomica(bloquesActivos), [bloquesActivos])
+
   if (loading) {
     return <div className="p-12 text-center text-slate-500 font-medium text-sm">Cargando horario semanal...</div>
   }
 
-  const hijoSeleccionado = rol === 'PADRE' ? hijosData[hijoActivoIndex] : null
-  const bloquesActivos = rol === 'PROFESOR' ? horarioDocente : (hijoSeleccionado?.horario || [])
-
-  // Extraer lista única de cursos para la leyenda de colores
   const cursosUnicos = Array.from(
     new Map(
       bloquesActivos.map((b) => {
@@ -86,6 +136,8 @@ export default function MiHorarioPage() {
       })
     ).values()
   )
+
+  const celdasOcupadas = new Set()
 
   return (
     <div className="space-y-6 p-6 max-w-350 mx-auto">
@@ -171,77 +223,161 @@ export default function MiHorarioPage() {
             )}
           </div>
 
-          {/* Cuadrícula de Lunes a Viernes */}
-          <div className="grid grid-cols-1 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-slate-100 min-h-120">
-            {DIAS_SEMANA.map((dia) => {
-              const esHoy = hoyDiaSemana === dia.id
-              const clasesDelDia = bloquesActivos
-                .filter((c) => Number(c.dia_semana) === dia.id)
-                .sort((a, b) => a.hora_inicio.localeCompare(b.hora_inicio))
-
-              return (
-                <div key={dia.id} className="flex flex-col bg-white">
-                  {/* Cabecera del día */}
-                  <div className="p-3 border-b border-slate-100 flex items-center justify-center">
-                    <span
-                      className={`px-3.5 py-1 rounded-lg text-xs font-bold tracking-wide ${
-                        esHoy ? 'bg-indigo-100 text-indigo-700' : 'text-slate-700'
-                      }`}
-                    >
-                      {dia.nombre}
-                    </span>
-                  </div>
-
-                  {/* Tarjetas de clase */}
-                  <div className="p-3 flex-1 flex flex-col gap-3 bg-slate-50/30">
-                    {clasesDelDia.length === 0 ? (
-                      <div className="flex-1 flex items-center justify-center py-8">
-                        <span className="text-xs font-medium text-slate-400">Sin clases</span>
-                      </div>
-                    ) : (
-                      clasesDelDia.map((clase) => {
-                        const pms = clase.profesor_materia_seccion
-                        const materiaNombre = pms?.materias?.nombre || 'Curso'
-                        const materiaId = pms?.materias?.id || pms?.materia_id
-                        const color = getColorCurso(materiaId, materiaNombre)
-
-                        const gradoNombre = pms?.grados?.nombre || ''
-                        const seccionLetra = pms?.secciones?.letra || ''
-                        const esInicial = gradoNombre.toLowerCase().includes('año') || gradoNombre.toLowerCase().includes('inicial')
-
-                        const profNombre = pms?.trabajadores?.usuarios
-                          ? `Prof. ${pms.trabajadores.usuarios.nombre.split(' ')[0]} ${pms.trabajadores.usuarios.apellido.split(' ')[0]}`
-                          : ''
-
-                        return (
-                          <div
-                            key={clase.id}
-                            className={`rounded-xl border p-3.5 shadow-2xs transition-all flex flex-col justify-between gap-2.5 ${color.card}`}
+          {/* Cuadrícula con eje de horas a la izquierda y rowSpan para bloques dobles */}
+          {filasHorarias.length === 0 ? (
+            <div className="p-14 text-center text-slate-400">
+              <Clock className="h-9 w-9 mx-auto text-slate-300 mb-2" />
+              <p className="text-sm font-bold text-slate-600">Aún no hay clases programadas en este horario</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-205 border-collapse">
+                <thead>
+                  <tr className="bg-white border-b border-slate-200">
+                    <th className="w-28 p-3 text-center text-[11px] font-extrabold text-slate-500 uppercase tracking-wider border-r border-slate-200 bg-slate-50/70">
+                      Hora
+                    </th>
+                    {DIAS_SEMANA.map((dia) => {
+                      const esHoy = hoyDiaSemana === dia.id
+                      return (
+                        <th
+                          key={dia.id}
+                          className="p-3 text-center border-r last:border-r-0 border-slate-100"
+                        >
+                          <span
+                            className={`inline-block px-3.5 py-1 rounded-lg text-xs font-bold tracking-wide ${
+                              esHoy ? 'bg-indigo-100 text-indigo-700' : 'text-slate-700'
+                            }`}
                           >
-                            <div className="space-y-1">
-                              <h3 className="text-xs font-extrabold leading-snug">{materiaNombre}</h3>
-                              <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${color.sub}`}>
-                                <Clock className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  {clase.hora_inicio.slice(0, 5)} - {clase.hora_fin.slice(0, 5)}
-                                </span>
-                              </div>
+                            {dia.nombre}
+                          </span>
+                        </th>
+                      )
+                    })}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filasHorarias.map((fila, rowIdx) => {
+                    if (fila.tipo === 'RECREO') {
+                      return (
+                        <tr key={fila.key} className="bg-amber-50/70 border-y border-amber-200/70">
+                          <td className="p-2.5 text-center border-r border-amber-200/70 bg-amber-100/50">
+                            <span className="block text-[11px] font-extrabold text-amber-900">{fila.inicio}</span>
+                            <span className="block text-[10px] font-semibold text-amber-700">{fila.fin}</span>
+                          </td>
+                          <td colSpan={5} className="p-2.5 text-center">
+                            <div className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-800 tracking-wide">
+                              <Coffee className="h-4 w-4 text-amber-600" />
+                              <span>RECREO / LONCHERA</span>
+                              <span className="text-[11px] font-semibold text-amber-700">
+                                ({fila.inicio} – {fila.fin} • {fila.minutos} min)
+                              </span>
                             </div>
+                          </td>
+                        </tr>
+                      )
+                    }
 
-                            <div className="pt-2 border-t border-black/5 text-[11px] font-bold opacity-85">
-                              {rol === 'PROFESOR'
-                                ? `${gradoNombre}${!esInicial && seccionLetra ? ` - Sección ${seccionLetra}` : ''}`
-                                : profNombre}
-                            </div>
-                          </div>
-                        )
-                      })
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+                    return (
+                      <tr key={fila.key} className="h-24">
+                        {/* Eje izquierdo de hora */}
+                        <td className="p-3 text-center border-r border-slate-200 bg-slate-50/60 align-middle">
+                          <span className="block text-xs font-extrabold text-slate-800">{fila.inicio}</span>
+                          <span className="block text-[10px] font-bold text-slate-400 my-0.5">a</span>
+                          <span className="block text-xs font-bold text-slate-600">{fila.fin}</span>
+                        </td>
+
+                        {/* Celdas de Lunes a Viernes */}
+                        {DIAS_SEMANA.map((dia) => {
+                          const cellKey = `${dia.id}-${rowIdx}`
+                          if (celdasOcupadas.has(cellKey)) {
+                            return null
+                          }
+
+                          const claseQueInicia = bloquesActivos.find((c) => {
+                            if (Number(c.dia_semana) !== dia.id) return false
+                            const cIni = (c.hora_inicio || '').slice(0, 5)
+                            const cFin = (c.hora_fin || '').slice(0, 5)
+                            return cIni <= fila.inicio && cFin >= fila.fin
+                          })
+
+                          if (!claseQueInicia) {
+                            return (
+                              <td
+                                key={dia.id}
+                                className="p-2.5 border-r last:border-r-0 border-slate-100 bg-slate-50/20 min-w-40 align-stretch"
+                              >
+                                <div className="h-full min-h-20.5 rounded-xl border border-dashed border-slate-200/80 flex items-center justify-center">
+                                  <span className="text-[11px] font-medium text-slate-300">Libre</span>
+                                </div>
+                              </td>
+                            )
+                          }
+
+                          const cFin = (claseQueInicia.hora_fin || '').slice(0, 5)
+                          let spanCount = 1
+                          for (let nextIdx = rowIdx + 1; nextIdx < filasHorarias.length; nextIdx++) {
+                            const nextFila = filasHorarias[nextIdx]
+                            if (nextFila.tipo !== 'CLASE') break
+                            if (nextFila.fin <= cFin) {
+                              spanCount++
+                              celdasOcupadas.add(`${dia.id}-${nextIdx}`)
+                            } else {
+                              break
+                            }
+                          }
+
+                          const pms = claseQueInicia.profesor_materia_seccion
+                          const materiaNombre = pms?.materias?.nombre || 'Curso'
+                          const materiaId = pms?.materias?.id || pms?.materia_id
+                          const color = getColorCurso(materiaId, materiaNombre)
+
+                          const gradoNombre = pms?.grados?.nombre || ''
+                          const seccionLetra = pms?.secciones?.letra || ''
+                          const esInicial =
+                            gradoNombre.toLowerCase().includes('año') ||
+                            gradoNombre.toLowerCase().includes('inicial')
+
+                          const profNombre = pms?.trabajadores?.usuarios
+                            ? `Prof. ${pms.trabajadores.usuarios.nombre.split(' ')[0]} ${pms.trabajadores.usuarios.apellido.split(' ')[0]}`
+                            : ''
+
+                          return (
+                            <td
+                                key={dia.id}
+                                rowSpan={spanCount}
+                                className="p-2 border-r last:border-r-0 border-slate-100 bg-slate-50/20 min-w-38.75 align-top"
+                              >
+                                <div
+                                  style={{ minHeight: spanCount > 1 ? `${spanCount * 96 - 16}px` : '82px' }}
+                                  className={`group relative rounded-xl border p-3 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between ${color.card}`}
+                                >
+                                <div className="space-y-1">
+                                  <h3 className="text-xs font-extrabold leading-snug">{materiaNombre}</h3>
+                                  <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${color.sub}`}>
+                                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                                    <span>
+                                      {claseQueInicia.hora_inicio.slice(0, 5)} - {claseQueInicia.hora_fin.slice(0, 5)}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="pt-2 border-t border-black/5 text-[11px] font-bold opacity-85">
+                                  {rol === 'PROFESOR'
+                                    ? `${gradoNombre}${!esInicial && seccionLetra ? ` - Sección ${seccionLetra}` : ''}`
+                                    : profNombre}
+                                </div>
+                              </div>
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>
